@@ -1646,10 +1646,18 @@ router.post('/members/:id/reset-password', async (req, res) => {
       const saltRounds = 10;
       const passwordHash = await bcrypt.hash(newPass, saltRounds);
 
-      await db.query('BEGIN');
-      await db.query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, user.id]);
-      await db.query('UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND used_at IS NULL', [user.id]);
-      await db.query('COMMIT');
+      const client = await db.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, user.id]);
+        await client.query('UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND used_at IS NULL', [user.id]);
+        await client.query('COMMIT');
+      } catch (txErr) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw txErr;
+      } finally {
+        client.release();
+      }
 
       return res.json({
         success: true,
@@ -1658,7 +1666,6 @@ router.post('/members/:id/reset-password', async (req, res) => {
       });
     }
   } catch (error) {
-    await db.query('ROLLBACK').catch(() => {});
     console.error('Error admin reset password:', error);
     res.status(500).json({ error: 'Lỗi máy chủ khi đặt lại mật khẩu.' });
   }

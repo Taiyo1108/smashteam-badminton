@@ -817,17 +817,25 @@ router.post('/reset-password', async (req, res) => {
     const saltRounds = 10;
     const passwordHash = await bcrypt.hash(new_password, saltRounds);
 
-    // Cập nhật mật khẩu và đánh dấu token đã dùng
-    await db.query('BEGIN');
-    await db.query(
-      'UPDATE users SET password_hash = $1 WHERE id = $2',
-      [passwordHash, tokenRecord.user_id]
-    );
-    await db.query(
-      'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE id = $1',
-      [tokenRecord.id]
-    );
-    await db.query('COMMIT');
+    // Cập nhật mật khẩu và đánh dấu token đã dùng trên 1 client transaction nguyên tử
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        'UPDATE users SET password_hash = $1 WHERE id = $2',
+        [passwordHash, tokenRecord.user_id]
+      );
+      await client.query(
+        'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE id = $1',
+        [tokenRecord.id]
+      );
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
 
     res.json({
       success: true,
@@ -835,7 +843,6 @@ router.post('/reset-password', async (req, res) => {
       phone_zalo: tokenRecord.phone_zalo
     });
   } catch (error) {
-    await db.query('ROLLBACK').catch(() => {});
     console.error('Error in reset-password:', error);
     res.status(500).json({ error: 'Lỗi máy chủ khi đặt lại mật khẩu.' });
   }

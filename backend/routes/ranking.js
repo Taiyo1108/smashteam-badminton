@@ -41,6 +41,7 @@ router.get('/hub', optionalAuth, async (req, res) => {
       currentUserId
     });
 
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json(hubData);
   } catch (error) {
     console.error('Error fetching ranking hub data:', error);

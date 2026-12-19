@@ -44,11 +44,13 @@ export default function RankingHubSection() {
       const urlParams = new URLSearchParams({
         mode,
         filter,
-        ...(userId ? { userId } : {})
+        ...(userId ? { userId } : {}),
+        t: String(Date.now())
       });
 
       const res = await fetch(`${API_URL}/api/ranking/hub?${urlParams.toString()}`, {
-        headers
+        headers,
+        cache: 'no-store'
       });
 
       if (res.ok) {
