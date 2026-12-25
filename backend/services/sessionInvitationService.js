@@ -1,5 +1,5 @@
 const db = require('../db');
-const { SLOT_OCCUPYING_STATUSES, getSessionCapacity } = require('./sessionCapacityService');
+const { SLOT_OCCUPYING_STATUSES, getSessionsCapacityMap } = require('./sessionCapacityService');
 const { reserveSession } = require('./sessionReservationService');
 
 const DEFAULT_INVITE_MESSAGE =
@@ -758,13 +758,12 @@ async function getMyReceivedInvitations(
 
   // Kiểm tra buổi tập còn chỗ trống hay không (chỉ trả boolean is_session_full cho nút bấm, KHÔNG lộ con số người đăng ký)
   const distinctSessionIds = Array.from(new Set(res.rows.map((r) => r.session_id)));
-  const sessionFullMap = new Map();
-  for (const sid of distinctSessionIds) {
+  let capacityMap = new Map();
+  if (distinctSessionIds.length > 0) {
     try {
-      const cap = await getSessionCapacity(sid, db);
-      sessionFullMap.set(sid, Boolean(cap.isFull));
+      capacityMap = await getSessionsCapacityMap(distinctSessionIds, db);
     } catch {
-      sessionFullMap.set(sid, false);
+      capacityMap = new Map();
     }
   }
 
@@ -794,7 +793,7 @@ async function getMyReceivedInvitations(
         reservation_deadline: r.reservation_deadline,
         is_closed: Boolean(r.is_closed),
         can_reserve_window: lifecycle.isOpenWindow,
-        is_full: Boolean(sessionFullMap.get(r.session_id)),
+        is_full: Boolean(capacityMap.get(r.session_id)?.isFull),
       },
       message: r.message && String(r.message).trim().length > 0 ? String(r.message).trim() : null,
       priority: 1,
@@ -986,7 +985,7 @@ async function respondToInvitation(invitationId, userId, { action } = {}) {
     throw createAppError('Lời mời đã hết hạn do buổi đánh đã đóng hạn chót đăng ký.', 400, 'INVITATION_EXPIRED');
   }
 
-  if (['PENDING', 'VIEWED'].includes(inv.status)) {
+  if (['PENDING', 'VIEWED', 'DECLINED'].includes(inv.status)) {
     await db.query(
       `UPDATE session_invitations
        SET status = 'ACCEPTED',

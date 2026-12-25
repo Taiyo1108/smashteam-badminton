@@ -696,7 +696,7 @@ const sendWaitlistSlotOfferEmail = async ({
 
     const hostUrl = getFrontendUrl();
     const claimUrl = sessionId
-      ? `${hostUrl}/?tab=schedule&session_id=${encodeURIComponent(sessionId)}`
+      ? `${hostUrl}/?tab=schedule&session=${encodeURIComponent(sessionId)}`
       : `${hostUrl}/?tab=schedule`;
 
     const tz = 'Asia/Ho_Chi_Minh';

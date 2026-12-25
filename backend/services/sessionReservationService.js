@@ -309,8 +309,12 @@ async function joinWaitlist(sessionId, userId, email = null) {
     const session = sessionRes.rows[0];
 
     // 1.1. Không cho vào hàng chờ của buổi đã đóng hoặc đã kết thúc (sẽ không bao giờ được cấp slot)
-    const sessionEnd = session.session_end || session.date_time;
-    if (session.is_closed || (sessionEnd && new Date(sessionEnd) <= new Date())) {
+    const rawStart = session.session_start || session.date_time;
+    const tStart = rawStart ? new Date(rawStart) : null;
+    const sessionEnd = session.session_end
+      ? new Date(session.session_end)
+      : (tStart && !Number.isNaN(tStart.getTime()) ? new Date(tStart.getTime() + 2 * 3600000) : null);
+    if (session.is_closed || (sessionEnd && sessionEnd <= new Date())) {
       throw new Error('Buổi tập này đã đóng hoặc đã kết thúc, không thể tham gia danh sách chờ.');
     }
 
