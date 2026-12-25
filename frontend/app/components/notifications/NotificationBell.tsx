@@ -10,13 +10,23 @@ import {
   Download,
   Image as ImageIcon,
   ChevronRight,
-  ExternalLink,
-  ZoomIn
+  ZoomIn,
+  Users,
+  Calendar,
+  Check,
+  Loader2,
+  CheckCircle2
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import {
   useNotifications,
   Announcement
 } from "./NotificationContext";
+import {
+  getMemberInitials,
+  formatSessionDateTimeShort,
+  ReceivedInvitationItem
+} from "@/app/components/invitations/invitationTypes";
 import {
   getCategoryBadge,
   formatFileSize,
@@ -41,19 +51,26 @@ function getRelativeTime(dateStr: string): string {
 }
 
 export default function NotificationBell() {
+  const router = useRouter();
   const {
     announcements,
+    invitations,
+    invitationUnreadCount,
     unreadCount,
     isDrawerOpen,
     openDrawer,
     closeDrawer,
     markAsRead,
     markAllAsRead,
+    markInvitationsViewed,
+    respondToInvitation,
     isLoading
   } = useNotifications();
 
   const [mounted, setMounted] = useState(false);
-  const [filter, setFilter] = useState<"all" | "unread">("all");
+  const [filter, setFilter] = useState<"all" | "invitations" | "unread">("all");
+  const [actingInviteId, setActingInviteId] = useState<string | null>(null);
+  const [bellFeedback, setBellFeedback] = useState<string | null>(null);
   const [activeItem, setActiveItem] = useState<Announcement | null>(null);
   const [zoomImage, setZoomImage] = useState<string | null>(null);
   const [drawerPos, setDrawerPos] = useState<{ top: number; right: number } | null>(null);
@@ -126,11 +143,60 @@ export default function NotificationBell() {
 
   // Lọc thông báo theo tab
   const filteredList = announcements.filter((item) => {
+    if (filter === "invitations") return false;
     if (filter === "unread") {
       return !item.is_read;
     }
     return true;
   });
+
+  const filteredInvitations = invitations.filter((inv) => {
+    if (filter === "unread") {
+      return inv.status === "PENDING";
+    }
+    return true;
+  });
+
+  const handleOpenInvitationSession = (inv: ReceivedInvitationItem) => {
+    if (inv.status === "PENDING") {
+      markInvitationsViewed([inv.id]);
+    }
+    if (typeof window !== "undefined") {
+      try {
+        sessionStorage.setItem(`smashteam_accepted_invite_${inv.session_id}`, inv.id);
+      } catch {}
+    }
+    closeDrawer();
+    if (typeof window !== "undefined" && window.location.pathname === "/") {
+      window.dispatchEvent(
+        new CustomEvent("smashteam:open-session", {
+          detail: { sessionId: inv.session_id },
+        })
+      );
+    } else {
+      router.push(`/?tab=schedule&session=${inv.session_id}`);
+    }
+  };
+
+  const handleRespondInvite = async (
+    inv: ReceivedInvitationItem,
+    action: "ACCEPT" | "DECLINE"
+  ) => {
+    if (actingInviteId) return;
+
+    setActingInviteId(inv.id);
+    const res = await respondToInvitation(inv.id, action);
+    setActingInviteId(null);
+
+    if (action === "ACCEPT" && res.ok) {
+      // Chốt kèo -> chuyển thẳng thành viên đến màn hình đăng ký của buổi đánh đó trong phần Lịch đánh
+      handleOpenInvitationSession(inv);
+      return;
+    }
+
+    setBellFeedback(res.message);
+    setTimeout(() => setBellFeedback(null), 4000);
+  };
 
   const handleSelectItem = (item: Announcement) => {
     setActiveItem(item);
@@ -244,21 +310,42 @@ export default function NotificationBell() {
             </div>
           </div>
 
-          {/* Sub-tabs Lọc: Tất cả / Chưa đọc */}
-          <div className="px-4 py-2 border-b border-slate-100 flex gap-2 bg-slate-50/50 shrink-0">
+          {/* Sub-tabs Lọc: Tất cả / Lời mời rủ đánh / Chưa đọc */}
+          <div className="px-4 py-2 border-b border-slate-100 flex items-center gap-1.5 bg-slate-50/50 shrink-0 overflow-x-auto">
             <button
               onClick={() => setFilter("all")}
-              className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                 filter === "all"
                   ? "bg-secondary text-white shadow-xs"
                   : "text-slate-500 hover:text-slate-800"
               }`}
             >
-              Tất cả ({announcements.length})
+              Tất cả ({announcements.length + invitations.length})
+            </button>
+            <button
+              onClick={() => {
+                setFilter("invitations");
+                if (invitationUnreadCount > 0) {
+                  markInvitationsViewed();
+                }
+              }}
+              className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition-all inline-flex items-center gap-1 cursor-pointer ${
+                filter === "invitations"
+                  ? "bg-primary text-white shadow-xs"
+                  : "text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <Users className="w-3 h-3" />
+              <span>Lời mời ({invitations.length})</span>
+              {invitationUnreadCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black">
+                  {invitationUnreadCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => setFilter("unread")}
-              className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                 filter === "unread"
                   ? "bg-secondary text-white shadow-xs"
                   : "text-slate-500 hover:text-slate-800"
@@ -268,13 +355,19 @@ export default function NotificationBell() {
             </button>
           </div>
 
-          {/* Danh sách thông báo */}
+          {bellFeedback && (
+            <div className="px-4 py-2 bg-purple-50 border-b border-purple-100 text-[11px] font-bold text-primary shrink-0">
+              {bellFeedback}
+            </div>
+          )}
+
+          {/* Danh sách thông báo & lời mời */}
           <div className="overflow-y-auto flex-1 divide-y divide-slate-100">
-            {isLoading && announcements.length === 0 ? (
+            {isLoading && announcements.length === 0 && invitations.length === 0 ? (
               <div className="p-8 text-center text-slate-400 text-xs font-medium">
                 Đang tải thông báo...
               </div>
-            ) : filteredList.length === 0 ? (
+            ) : filteredList.length === 0 && filteredInvitations.length === 0 ? (
               <div className="p-10 text-center space-y-2">
                 <div className="w-12 h-12 rounded-full bg-purple-50 text-primary flex items-center justify-center mx-auto">
                   <Bell className="w-6 h-6 opacity-60" />
@@ -282,14 +375,154 @@ export default function NotificationBell() {
                 <p className="text-xs font-bold text-slate-600">
                   {filter === "unread"
                     ? "Bạn đã đọc hết mọi thông báo!"
+                    : filter === "invitations"
+                    ? "Chưa có lời mời rủ đánh cầu nào."
                     : "Chưa có thông báo nào."}
                 </p>
                 <p className="text-[11px] text-slate-400">
-                  Các tin tức, giải đấu và hoạt động mới sẽ xuất hiện tại đây.
+                  Lời mời từ đồng đội và tin tức CLB sẽ xuất hiện tại đây.
                 </p>
               </div>
             ) : (
-              filteredList.map((item) => {
+              <>
+                {/* DANH SÁCH LỜI MỜI RỦ ĐỒNG ĐỘI */}
+                {filteredInvitations.map((inv) => {
+                  const isUnread = inv.status === "PENDING";
+                  const isExpired =
+                    inv.status === "EXPIRED" ||
+                    inv.status === "CANCELLED" ||
+                    inv.session.is_closed;
+                  const isDeclined = inv.status === "DECLINED" && !inv.my_registered;
+
+                  return (
+                    <div
+                      key={`inv-${inv.id}`}
+                      onClick={() => {
+                        if (isUnread) markInvitationsViewed([inv.id]);
+                      }}
+                      className={`p-3.5 transition-colors flex items-start gap-3 hover:bg-purple-50/40 ${
+                        isUnread ? "bg-purple-50/30" : ""
+                      }`}
+                    >
+                      {inv.inviter.avatar_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={inv.inviter.avatar_url}
+                          alt={inv.inviter.full_name}
+                          className="w-9 h-9 rounded-full object-cover shrink-0 border border-purple-200 mt-0.5"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-full bg-gradient-to-br from-primary to-purple-800 text-white text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                          {getMemberInitials(inv.inviter.full_name)}
+                        </div>
+                      )}
+
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-gradient-to-r from-amber-500 to-red-600 text-white shadow-xs">
+                            🔥 Lời mời ra sân
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {getRelativeTime(inv.created_at)}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-secondary leading-snug">
+                          <strong className="font-black">{inv.inviter.full_name}</strong>{" "}
+                          mời bạn tham gia{" "}
+                          <strong className="font-extrabold text-primary">
+                            {inv.session.title}
+                          </strong>
+                        </p>
+
+                        <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                          <Calendar className="w-3 h-3 text-primary shrink-0" />
+                          <span>
+                            {formatSessionDateTimeShort(inv.session.session_start)}
+                          </span>
+                        </div>
+
+                        {inv.message && inv.message.trim().length > 0 && (
+                          <p className="text-[11px] text-slate-600 italic bg-slate-50 border border-slate-200/70 rounded-xl px-2.5 py-1.5 line-clamp-2">
+                            &ldquo;{inv.message}&rdquo;
+                          </p>
+                        )}
+
+                        <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
+                          {inv.my_registered ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-black">
+                              <CheckCircle2 className="w-3 h-3" /> Đã đăng ký
+                            </span>
+                          ) : isDeclined ? (
+                            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[10px] font-bold">
+                              Đã bỏ qua
+                            </span>
+                          ) : isExpired ? (
+                            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[10px] font-bold">
+                              Đã hết hạn
+                            </span>
+                          ) : inv.status === "ACCEPTED" ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenInvitationSession(inv);
+                              }}
+                              className="px-3 py-1 rounded-lg bg-primary hover:bg-primary-hover text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>Đến đăng ký buổi đánh</span>
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={actingInviteId === inv.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRespondInvite(inv, "ACCEPT");
+                                }}
+                                className="px-3 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-red-600 hover:opacity-95 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {actingInviteId === inv.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Check className="w-3 h-3" />
+                                )}
+                                <span>Chốt kèo</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={actingInviteId === inv.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRespondInvite(inv, "DECLINE");
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer"
+                              >
+                                Bỏ qua
+                              </button>
+                            </>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenInvitationSession(inv);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white hover:bg-purple-50 border border-slate-200 text-secondary text-[11px] font-bold cursor-pointer"
+                          >
+                            Xem chi tiết
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {filteredList.map((item) => {
                 const badge = getCategoryBadge(item.category);
                 const CategoryIcon = badge.icon;
                 const isUnread = !item.is_read;
@@ -354,7 +587,8 @@ export default function NotificationBell() {
                     <ChevronRight className="w-4 h-4 text-slate-300 self-center shrink-0" />
                   </div>
                 );
-              })
+              })}
+              </>
             )}
           </div>
         </div>,

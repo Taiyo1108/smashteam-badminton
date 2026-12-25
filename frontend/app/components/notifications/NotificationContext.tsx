@@ -1,7 +1,16 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from "react";
+import { usePathname } from "next/navigation";
 import { API_URL } from "@/app/config";
+import type { ReceivedInvitationItem } from "@/app/components/invitations/invitationTypes";
 
 export interface Announcement {
   id: number;
@@ -24,10 +33,15 @@ export interface Announcement {
 
 interface NotificationContextType {
   announcements: Announcement[];
+  invitations: ReceivedInvitationItem[];
+  announcementUnreadCount: number;
+  invitationUnreadCount: number;
   unreadCount: number;
   isLoading: boolean;
   activePopup: Announcement | null;
   isPopupOpen: boolean;
+  activeInvitationPopup: ReceivedInvitationItem | null;
+  isInvitationPopupOpen: boolean;
   isDrawerOpen: boolean;
   selectedAnnouncement: Announcement | null;
   openDrawer: () => void;
@@ -36,15 +50,28 @@ interface NotificationContextType {
   closeDetail: () => void;
   closePopupTemporarily: () => void;
   confirmPopupRead: (id: number) => Promise<void>;
+  closeInvitationPopupTemporarily: () => void;
+  confirmInvitationPopupViewed: (invitationId: string, skipApiMark?: boolean) => Promise<void>;
   markAsRead: (id: number) => Promise<void>;
   markAllAsRead: () => Promise<void>;
+  markInvitationsViewed: (invitationIds?: string[]) => Promise<void>;
+  respondToInvitation: (
+    invitationId: string,
+    action: "ACCEPT" | "DECLINE"
+  ) => Promise<{
+    ok: boolean;
+    message: string;
+    canJoinWaitlist?: boolean;
+    sessionId?: string;
+  }>;
   refreshNotifications: () => Promise<void>;
 }
 
 const GUEST_STORAGE_KEY = "smashteam_read_announcements";
+const INVITATION_POPUP_PRIORITY = 1; // Mức độ ưu tiên của thông báo lời mời = 1 theo yêu cầu
+
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 
-// Helper đọc và làm sạch dữ liệu localStorage cho khách
 function getGuestReadIds(): number[] {
   if (typeof window === "undefined") return [];
   try {
@@ -56,8 +83,7 @@ function getGuestReadIds(): number[] {
         .map((v) => parseInt(v, 10))
         .filter((v) => Number.isInteger(v) && v > 0);
     }
-  } catch (e) {
-    console.warn("[Notifications] Corrupted guest read storage, resetting.");
+  } catch {
     localStorage.removeItem(GUEST_STORAGE_KEY);
   }
   return [];
@@ -68,12 +94,10 @@ function saveGuestReadId(id: number) {
   try {
     const ids = getGuestReadIds();
     if (!ids.includes(id)) {
-      const updated = [id, ...ids].slice(0, 300); // Giới hạn 300 ID gần nhất
+      const updated = [id, ...ids].slice(0, 300);
       localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(updated));
     }
-  } catch (e) {
-    console.warn("[Notifications] Error saving guest read id:", e);
-  }
+  } catch {}
 }
 
 function saveAllGuestReadIds(newIds: number[]) {
@@ -83,31 +107,55 @@ function saveAllGuestReadIds(newIds: number[]) {
     const set = new Set([...newIds, ...current]);
     const updated = Array.from(set).slice(0, 500);
     localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(updated));
-  } catch (e) {
-    console.warn("[Notifications] Error saving all guest read ids:", e);
-  }
+  } catch {}
 }
 
 function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem("token") || localStorage.getItem("admin_token");
+  return localStorage.getItem("admin_token") || localStorage.getItem("token");
+}
+
+function isAdminOrAuthRoute(pathname: string | null): boolean {
+  if (!pathname) return false;
+  return (
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/register") ||
+    pathname.startsWith("/onboarding")
+  );
 }
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [invitations, setInvitations] = useState<ReceivedInvitationItem[]>([]);
+  const [announcementUnreadCount, setAnnouncementUnreadCount] = useState<number>(0);
+  const [invitationUnreadCount, setInvitationUnreadCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  // Candidate từ server cho 2 loại popup
+  const [candidateAnnouncementPopup, setCandidateAnnouncementPopup] =
+    useState<Announcement | null>(null);
+
+  // State hiển thị thực tế (điều phối theo priority để không bao giờ đè 2 popup lên nhau)
   const [activePopup, setActivePopup] = useState<Announcement | null>(null);
   const [isPopupOpen, setIsPopupOpen] = useState<boolean>(false);
+  const [activeInvitationPopup, setActiveInvitationPopup] =
+    useState<ReceivedInvitationItem | null>(null);
+  const [isInvitationPopupOpen, setIsInvitationPopupOpen] = useState<boolean>(false);
+
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
 
-  // Bộ nhớ tạm các pop-up đã bị đóng bằng X hoặc Escape trong phiên (không pop-up lại ngay lập tức)
   const temporarilyClosedIdsRef = useRef<Set<number>>(new Set());
+  const temporarilyClosedInviteIdsRef = useRef<Set<string>>(new Set());
   const lastTokenRef = useRef<string | null>(null);
 
-  // Lấy danh sách thông báo và số lượng chưa đọc
-  const fetchAnnouncements = useCallback(async () => {
+  const unreadCount = announcementUnreadCount + invitationUnreadCount;
+
+  // Tải đồng thời thông báo CLB + lời mời rủ đồng đội vào Chuông thông báo hệ thống
+  const fetchAllNotifications = useCallback(async () => {
     try {
       setIsLoading(true);
       const token = getAuthToken();
@@ -119,11 +167,39 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         headers["Authorization"] = `Bearer ${token}`;
       }
 
-      const res = await fetch(`${API_URL}/api/announcements${guestQuery}`, { headers });
-      if (res.ok) {
-        const data = await res.json();
+      const [annRes, popupRes, invRes] = await Promise.all([
+        fetch(`${API_URL}/api/announcements${guestQuery}`, { headers }),
+        fetch(`${API_URL}/api/announcements/popup${guestQuery}`, { headers }),
+        token
+          ? fetch(`${API_URL}/api/sessions/invitations/me?limit=30`, {
+              headers,
+              cache: "no-store",
+            })
+          : Promise.resolve(null),
+      ]);
+
+      if (annRes.ok) {
+        const data = await annRes.json();
         setAnnouncements(data.announcements || []);
-        setUnreadCount(data.unread_count ?? 0);
+        setAnnouncementUnreadCount(data.unread_count ?? 0);
+      }
+
+      if (popupRes.ok) {
+        const pData = await popupRes.json();
+        if (pData.has_popup && pData.announcement) {
+          setCandidateAnnouncementPopup(pData.announcement as Announcement);
+        } else {
+          setCandidateAnnouncementPopup(null);
+        }
+      }
+
+      if (token && invRes && invRes.ok) {
+        const invData = await invRes.json();
+        setInvitations(invData.invitations || []);
+        setInvitationUnreadCount(Number(invData.unread_count || 0));
+      } else if (!token) {
+        setInvitations([]);
+        setInvitationUnreadCount(0);
       }
     } catch (err) {
       console.error("[Notifications] Fetch error:", err);
@@ -132,168 +208,365 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     }
   }, []);
 
-  // Kiểm tra và hiển thị Pop-up mới nhất hợp lệ chưa đọc
-  const checkPopup = useCallback(async () => {
-    try {
-      const token = getAuthToken();
-      const guestIds = token ? [] : getGuestReadIds();
-      const guestQuery = guestIds.length > 0 ? `?guest_read_ids=${guestIds.join(",")}` : "";
-
-      const headers: Record<string, string> = {};
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-      }
-
-      const res = await fetch(`${API_URL}/api/announcements/popup${guestQuery}`, { headers });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.has_popup && data.announcement) {
-          const popupItem = data.announcement as Announcement;
-          // Nếu thông báo chưa bị đóng tạm trong phiên hiện tại
-          if (!temporarilyClosedIdsRef.current.has(popupItem.id)) {
-            setActivePopup(popupItem);
-            setIsPopupOpen(true);
-          }
-        } else {
-          setActivePopup(null);
-          setIsPopupOpen(false);
-        }
-      }
-    } catch (err) {
-      console.error("[Notifications] Check popup error:", err);
+  // Bộ điều phối Popup trung tâm màn hình theo mức độ ưu tiên (Lời mời có priority = 1)
+  useEffect(() => {
+    if (isAdminOrAuthRoute(pathname)) {
+      setIsPopupOpen(false);
+      setIsInvitationPopupOpen(false);
+      return;
     }
-  }, []);
 
-  // Làm mới toàn bộ
+    const validAnn =
+      candidateAnnouncementPopup &&
+      !temporarilyClosedIdsRef.current.has(candidateAnnouncementPopup.id)
+        ? candidateAnnouncementPopup
+        : null;
+
+    // Lời mời chưa xem, còn hiệu lực, chưa đăng ký và chưa bị đóng tạm trong phiên
+    const validInv =
+      invitations.find(
+        (inv) =>
+          inv.status === "PENDING" &&
+          !inv.my_registered &&
+          !inv.session.is_closed &&
+          !temporarilyClosedInviteIdsRef.current.has(inv.id)
+      ) || null;
+
+    if (!validAnn && !validInv) {
+      setActivePopup(null);
+      setIsPopupOpen(false);
+      setActiveInvitationPopup(null);
+      setIsInvitationPopupOpen(false);
+      return;
+    }
+
+    if (validInv && !validAnn) {
+      setIsPopupOpen(false);
+      setActivePopup(null);
+      setActiveInvitationPopup(validInv);
+      setIsInvitationPopupOpen(true);
+      return;
+    }
+
+    if (validAnn && !validInv) {
+      setIsInvitationPopupOpen(false);
+      setActiveInvitationPopup(null);
+      setActivePopup(validAnn);
+      setIsPopupOpen(true);
+      return;
+    }
+
+    // Cả hai cùng tồn tại -> So sánh mức độ ưu tiên (Lời mời priority = 1)
+    if (validInv && validAnn) {
+      const annPriority = Number(validAnn.priority ?? 0);
+      const invPriority = Number(validInv.priority ?? INVITATION_POPUP_PRIORITY);
+
+      const pickInvitation =
+        invPriority > annPriority ||
+        (invPriority === annPriority &&
+          new Date(validInv.created_at).getTime() >=
+            new Date(validAnn.created_at).getTime());
+
+      if (pickInvitation) {
+        setIsPopupOpen(false);
+        setActivePopup(null);
+        setActiveInvitationPopup(validInv);
+        setIsInvitationPopupOpen(true);
+      } else {
+        setIsInvitationPopupOpen(false);
+        setActiveInvitationPopup(null);
+        setActivePopup(validAnn);
+        setIsPopupOpen(true);
+      }
+    }
+  }, [candidateAnnouncementPopup, invitations, pathname]);
+
   const refreshNotifications = useCallback(async () => {
-    await fetchAnnouncements();
-    await checkPopup();
-  }, [fetchAnnouncements, checkPopup]);
+    await fetchAllNotifications();
+  }, [fetchAllNotifications]);
 
-  // Khởi động và theo dõi thay đổi danh tính (Đăng nhập / Đăng xuất)
+  // Theo dõi khi đổi trang (ví dụ vừa đăng nhập xong chuyển về /), khi focus tab, và tự động cập nhật chuông mỗi 20s
   useEffect(() => {
     const currentToken = getAuthToken();
-    lastTokenRef.current = currentToken;
-    refreshNotifications();
+    if (currentToken !== lastTokenRef.current) {
+      lastTokenRef.current = currentToken;
+      temporarilyClosedIdsRef.current.clear();
+      temporarilyClosedInviteIdsRef.current.clear();
+    }
+    fetchAllNotifications();
+  }, [pathname, fetchAllNotifications]);
 
+  useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === "token" || e.key === "admin_token" || e.key === "user_role") {
         const newToken = getAuthToken();
         if (newToken !== lastTokenRef.current) {
           lastTokenRef.current = newToken;
           temporarilyClosedIdsRef.current.clear();
-          refreshNotifications();
+          temporarilyClosedInviteIdsRef.current.clear();
+          fetchAllNotifications();
         }
       }
     };
 
-    window.addEventListener("storage", handleStorageChange);
-    return () => window.removeEventListener("storage", handleStorageChange);
-  }, [refreshNotifications]);
+    const handleFocus = () => {
+      fetchAllNotifications();
+    };
 
-  // Hành động 1: Đóng Pop-up tạm thời (nhấn X hoặc Escape) — không ghi nhận đã đọc
+    const pollInterval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        if (getAuthToken()) {
+          fetchAllNotifications();
+        }
+      }
+    }, 20000);
+
+    window.addEventListener("storage", handleStorageChange);
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      clearInterval(pollInterval);
+      window.removeEventListener("storage", handleStorageChange);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [fetchAllNotifications]);
+
+  // Đóng Pop-up thông báo hệ thống tạm thời
   const closePopupTemporarily = useCallback(() => {
     if (activePopup) {
       temporarilyClosedIdsRef.current.add(activePopup.id);
     }
     setIsPopupOpen(false);
-  }, [activePopup]);
-
-  // Hành động 2: Nhấn "Đã hiểu" trên Pop-up — ghi nhận đã đọc, đóng, và kiểm tra thông báo kế tiếp
-  const confirmPopupRead = useCallback(async (id: number) => {
-    const token = getAuthToken();
-
-    // Cập nhật state lạc quan
-    setAnnouncements((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, is_read: true } : item))
-    );
-    setUnreadCount((prev) => Math.max(0, prev - 1));
-
-    if (!token) {
-      saveGuestReadId(id);
-    }
-
-    try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
-      await fetch(`${API_URL}/api/announcements/${id}/read`, {
-        method: "POST",
-        headers,
-      });
-    } catch (err) {
-      console.error("[Notifications] Confirm popup read error:", err);
-    }
-
-    // Đóng popup hiện tại
-    setIsPopupOpen(false);
     setActivePopup(null);
+    // Kích hoạt re-evaluate để hiện popup tiếp theo trong hàng đợi (nếu có)
+    setTimeout(() => fetchAllNotifications(), 200);
+  }, [activePopup, fetchAllNotifications]);
 
-    // Kiểm tra xem còn thông báo pop-up kế tiếp nào chưa đọc không
-    setTimeout(() => {
-      checkPopup();
-    }, 300);
-  }, [checkPopup]);
+  const confirmPopupRead = useCallback(
+    async (id: number) => {
+      const token = getAuthToken();
+      setAnnouncements((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, is_read: true } : item))
+      );
+      setAnnouncementUnreadCount((prev) => Math.max(0, prev - 1));
+      setCandidateAnnouncementPopup((prev) => (prev?.id === id ? null : prev));
 
-  // Đánh dấu 1 thông báo đã đọc (trong Drawer / Chi tiết)
-  const markAsRead = useCallback(async (id: number) => {
-    const target = announcements.find((a) => a.id === id);
-    if (target?.is_read) return;
+      if (!token) {
+        saveGuestReadId(id);
+      }
 
+      try {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+        await fetch(`${API_URL}/api/announcements/${id}/read`, {
+          method: "POST",
+          headers,
+        });
+      } catch (err) {
+        console.error("[Notifications] Confirm popup read error:", err);
+      }
+
+      setIsPopupOpen(false);
+      setActivePopup(null);
+      setTimeout(() => fetchAllNotifications(), 250);
+    },
+    [fetchAllNotifications]
+  );
+
+  // Đóng Pop-up lời mời tạm thời (bấm X hoặc Esc)
+  const closeInvitationPopupTemporarily = useCallback(() => {
+    if (activeInvitationPopup) {
+      temporarilyClosedInviteIdsRef.current.add(activeInvitationPopup.id);
+    }
+    setIsInvitationPopupOpen(false);
+    setActiveInvitationPopup(null);
+    setInvitations((prev) => [...prev]);
+  }, [activeInvitationPopup]);
+
+  // Đánh dấu lời mời trên Pop-up đã xem (hoặc sau khi phản hồi xong) để chuyển sang popup kế tiếp
+  const confirmInvitationPopupViewed = useCallback(
+    async (invitationId: string, skipApiMark = false) => {
+      temporarilyClosedInviteIdsRef.current.add(invitationId);
+      setIsInvitationPopupOpen(false);
+      setActiveInvitationPopup(null);
+
+      setInvitations((prev) =>
+        prev.map((inv) =>
+          inv.id === invitationId && inv.status === "PENDING"
+            ? { ...inv, status: "VIEWED" }
+            : inv
+        )
+      );
+      setInvitationUnreadCount((prev) => Math.max(0, prev - 1));
+
+      if (!skipApiMark) {
+        const token = getAuthToken();
+        if (token) {
+          try {
+            await fetch(`${API_URL}/api/sessions/invitations/mark-viewed`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ invitation_ids: [invitationId] }),
+            });
+          } catch {}
+        }
+      }
+
+      setTimeout(() => fetchAllNotifications(), 250);
+    },
+    [fetchAllNotifications]
+  );
+
+  const markAsRead = useCallback(
+    async (id: number) => {
+      const target = announcements.find((a) => a.id === id);
+      if (target?.is_read) return;
+
+      const token = getAuthToken();
+      setAnnouncements((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, is_read: true } : item))
+      );
+      setAnnouncementUnreadCount((prev) => Math.max(0, prev - 1));
+
+      if (!token) {
+        saveGuestReadId(id);
+      }
+
+      try {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+        await fetch(`${API_URL}/api/announcements/${id}/read`, {
+          method: "POST",
+          headers,
+        });
+      } catch (err) {
+        console.error("[Notifications] Mark as read error:", err);
+      }
+    },
+    [announcements]
+  );
+
+  const markInvitationsViewed = useCallback(async (invitationIds?: string[]) => {
     const token = getAuthToken();
-    setAnnouncements((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, is_read: true } : item))
-    );
-    setUnreadCount((prev) => Math.max(0, prev - 1));
+    if (!token) return;
 
-    if (!token) {
-      saveGuestReadId(id);
+    if (invitationIds && invitationIds.length > 0) {
+      const idSet = new Set(invitationIds);
+      setInvitations((prev) =>
+        prev.map((inv) =>
+          idSet.has(inv.id) && inv.status === "PENDING"
+            ? { ...inv, status: "VIEWED" }
+            : inv
+        )
+      );
+      setInvitationUnreadCount((prev) => Math.max(0, prev - invitationIds.length));
+    } else {
+      setInvitations((prev) =>
+        prev.map((inv) => (inv.status === "PENDING" ? { ...inv, status: "VIEWED" } : inv))
+      );
+      setInvitationUnreadCount(0);
     }
 
     try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
-      await fetch(`${API_URL}/api/announcements/${id}/read`, {
+      await fetch(`${API_URL}/api/sessions/invitations/mark-viewed`, {
         method: "POST",
-        headers,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(
+          invitationIds && invitationIds.length > 0 ? { invitation_ids: invitationIds } : {}
+        ),
       });
     } catch (err) {
-      console.error("[Notifications] Mark as read error:", err);
+      console.error("[Notifications] Mark invitations viewed error:", err);
     }
-  }, [announcements]);
+  }, []);
 
-  // Đánh dấu tất cả đã đọc
+  const respondToInvitation = useCallback(
+    async (invitationId: string, action: "ACCEPT" | "DECLINE") => {
+      const token = getAuthToken();
+      if (!token) {
+        return { ok: false, message: "Vui lòng đăng nhập để thực hiện." };
+      }
+
+      const targetInv = invitations.find((i) => i.id === invitationId);
+      try {
+        const res = await fetch(`${API_URL}/api/invitations/${invitationId}/respond`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action }),
+        });
+        const data = await res.json();
+        if (res.status === 409 && data.canJoinWaitlist) {
+          return {
+            ok: false,
+            canJoinWaitlist: true,
+            sessionId: targetInv?.session_id,
+            message:
+              data.error ||
+              "Buổi đánh đã đủ chỗ. Bạn có thể bấm Chi tiết để tham gia Hàng chờ!",
+          };
+        }
+        if (!res.ok) {
+          return {
+            ok: false,
+            message: data.error || "Không thể phản hồi lời mời.",
+          };
+        }
+
+        await fetchAllNotifications();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("smashteam:sessions-refresh"));
+        }
+        return {
+          ok: true,
+          sessionId: targetInv?.session_id,
+          message:
+            data.message ||
+            (action === "ACCEPT"
+              ? "Đăng ký buổi đánh thành công!"
+              : "Đã bỏ qua lời mời."),
+        };
+      } catch {
+        return { ok: false, message: "Lỗi kết nối máy chủ." };
+      }
+    },
+    [invitations, fetchAllNotifications]
+  );
+
   const markAllAsRead = useCallback(async () => {
     const token = getAuthToken();
-
-    // Cập nhật state lạc quan
     setAnnouncements((prev) => prev.map((item) => ({ ...item, is_read: true })));
-    setUnreadCount(0);
+    setAnnouncementUnreadCount(0);
+
+    if (token && invitationUnreadCount > 0) {
+      markInvitationsViewed();
+    }
 
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (token) headers["Authorization"] = `Bearer ${token}`;
-
       const res = await fetch(`${API_URL}/api/announcements/read-all`, {
         method: "POST",
         headers,
       });
-
       if (res.ok) {
         const data = await res.json();
         if (!token && data.read_ids && Array.isArray(data.read_ids)) {
           saveAllGuestReadIds(data.read_ids);
         }
       }
-    } catch (err) {
-      console.error("[Notifications] Mark all as read error:", err);
-      // Re-fetch nếu lỗi
-      fetchAnnouncements();
+    } catch {
+      fetchAllNotifications();
     }
-  }, [fetchAnnouncements]);
+  }, [fetchAllNotifications, invitationUnreadCount, markInvitationsViewed]);
 
-  // Quản lý Drawer & Modal chi tiết
   const openDrawer = () => setIsDrawerOpen(true);
   const closeDrawer = () => setIsDrawerOpen(false);
 
@@ -310,10 +583,15 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     <NotificationContext.Provider
       value={{
         announcements,
+        invitations,
+        announcementUnreadCount,
+        invitationUnreadCount,
         unreadCount,
         isLoading,
         activePopup,
         isPopupOpen,
+        activeInvitationPopup,
+        isInvitationPopupOpen,
         isDrawerOpen,
         selectedAnnouncement,
         openDrawer,
@@ -322,8 +600,12 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         closeDetail,
         closePopupTemporarily,
         confirmPopupRead,
+        closeInvitationPopupTemporarily,
+        confirmInvitationPopupViewed,
         markAsRead,
         markAllAsRead,
+        markInvitationsViewed,
+        respondToInvitation,
         refreshNotifications,
       }}
     >

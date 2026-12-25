@@ -8,7 +8,7 @@ import {
   Trophy, Flame, Calendar, Check, X, Sparkles, 
   Camera, Paintbrush, Shield, CalendarDays, Activity, 
   MapPin, Clock, LogOut, Edit2, Home, Loader2, Settings,
-  ShoppingBag, Lock, Gift, Coins,
+  ShoppingBag, Lock, Gift, Coins, Mail,
   Users, User, Swords, TrendingUp, TrendingDown, CheckCircle2, XCircle, Filter, ShieldCheck
 } from "lucide-react";
 import { QRCodeCanvas } from "qrcode.react";
@@ -19,6 +19,7 @@ import SharePlayerCard from "@/app/components/SharePlayerCard";
 import ReputationHistoryModal from "@/app/components/ReputationHistoryModal";
 import { formatVietnamDate } from "@/app/utils/date";
 import SessionReservationWidget from "@/app/components/SessionReservationWidget";
+import ReceivedInvitationsSection from "@/app/components/invitations/ReceivedInvitationsSection";
 import NotificationBell from "@/app/components/notifications/NotificationBell";
 import RewardCelebrationModal, { RewardCelebrationData } from "@/app/components/RewardCelebrationModal";
 import MemberOnlyModal from "@/app/components/MemberOnlyModal";
@@ -41,7 +42,7 @@ export default function ProfilePage() {
   const [quests, setQuests] = useState<any[]>([]);
   const [inventory, setInventory] = useState<any[]>([]);
   const [shopItems, setShopItems] = useState<any[]>([]);
-  const [activeGamTab, setActiveGamTab] = useState<"quests" | "inventory" | "shop" | "matches">("quests");
+  const [activeGamTab, setActiveGamTab] = useState<"quests" | "invitations" | "inventory" | "shop" | "matches">("quests");
   const [matchFilter, setMatchFilter] = useState<"all" | "month" | "week">("all");
   const [matchModeFilter, setMatchModeFilter] = useState<"all" | "doubles" | "singles">("all");
   const [matchOutcomeFilter, setMatchOutcomeFilter] = useState<"all" | "won" | "lost">("all");
@@ -1207,6 +1208,7 @@ export default function ProfilePage() {
             <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 mb-6">
               {[
                 { id: "quests", label: "Nhiệm vụ", icon: Sparkles },
+                { id: "invitations", label: "Lời mời tham gia", icon: Mail },
                 { id: "inventory", label: "Kho đồ", icon: Shield },
                 { id: "shop", label: "Smash Shop", icon: ShoppingBag },
                 { id: "matches", label: "Lịch sử đấu", icon: Activity }
@@ -1227,6 +1229,18 @@ export default function ProfilePage() {
                 );
               })}
             </div>
+
+            {/* TAB CONTENT: LỜI MỜI THAM GIA */}
+            {activeGamTab === "invitations" && (
+              <ReceivedInvitationsSection
+                onSelectSessionDetail={(sid) => {
+                  router.push(`/?tab=schedule&session=${sid}`);
+                }}
+                onActionCompleted={() => {
+                  fetchProfileData();
+                }}
+              />
+            )}
 
             {/* TAB CONTENT: QUESTS */}
             {activeGamTab === "quests" && (
