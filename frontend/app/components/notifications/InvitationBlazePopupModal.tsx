@@ -243,13 +243,18 @@ export default function InvitationBlazePopupModal() {
                 </span>
               </div>
 
-              <h2
-                className="mt-4 text-2xl sm:text-3xl font-black uppercase tracking-wide leading-tight text-transparent bg-clip-text bg-gradient-to-r from-yellow-200 via-amber-300 to-orange-400 drop-shadow-[0_2px_12px_rgba(249,115,22,0.55)]"
-                style={{ fontFamily: "'Barlow Condensed', sans-serif" }}
-              >
-                {inv.inviter.full_name} ĐANG RỦ BẠN CHIẾN CẦU!
-              </h2>
-              <p className="text-xs text-orange-100/85 font-semibold mt-0.5">
+              <div className="mt-4 w-full px-2 flex flex-col items-center">
+                <h2
+                  className="text-2xl sm:text-[30px] font-black uppercase tracking-wide leading-tight text-transparent bg-clip-text bg-gradient-to-r from-yellow-200 via-amber-300 to-orange-400 drop-shadow-[0_2px_12px_rgba(249,115,22,0.55)] text-balance"
+                  style={{ fontFamily: "'Barlow Condensed', sans-serif" }}
+                >
+                  {inv.inviter.full_name}
+                </h2>
+                <p className="mt-1 text-base sm:text-lg font-extrabold text-amber-100/95 tracking-normal whitespace-nowrap">
+                  đang rủ bạn chiến cầu!
+                </p>
+              </div>
+              <p className="text-xs text-orange-100/80 font-medium mt-1.5">
                 Sân đang nóng rực — đồng đội đang chờ bạn nhập cuộc!
               </p>
             </div>
@@ -309,7 +314,7 @@ export default function InvitationBlazePopupModal() {
               ) : (
                 <>
                   <Flame className="w-4.5 h-4.5 fill-slate-950" />
-                  <span>🔥 CHỐT KÈO — ĐẾN ĐĂNG KÝ NGAY!</span>
+                  <span>CHỐT KÈO — ĐẾN ĐĂNG KÝ NGAY!</span>
                 </>
               )}
             </button>
