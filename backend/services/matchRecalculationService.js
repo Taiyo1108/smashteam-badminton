@@ -62,9 +62,9 @@ async function resolvePlayerBaselineBeforeMatch(client, playerId, isDoubles, tar
     `SELECT match_id, elo_restored FROM shield_usages WHERE user_id = $1::uuid;`,
     [playerId]
   );
-  const priorShieldMap = {};
+  const priorShieldMap = new Map();
   priorShieldRes.rows.forEach(s => {
-    priorShieldMap[s.match_id] = Number(s.elo_restored) || 0;
+    priorShieldMap.set(s.match_id, Number(s.elo_restored) || 0);
   });
 
   let currentElo = initialElo;
@@ -82,30 +82,42 @@ async function resolvePlayerBaselineBeforeMatch(client, playerId, isDoubles, tar
       ? (m.winner_id === m.player1_id || m.winner_id === m.player1_partner_id)
       : (m.winner_id === m.player2_id || m.winner_id === m.player2_partner_id);
 
-    const shieldRestored = priorShieldMap[m.id] || 0;
+    const hasShield = !won && priorShieldMap.has(m.id);
+    const shieldRestored = hasShield ? priorShieldMap.get(m.id) : 0;
 
     if (won) {
       winsCount++;
       currentStreak = currentStreak >= 0 ? currentStreak + 1 : 1;
     } else {
       lossesCount++;
-      if (!shieldRestored) {
+      if (!hasShield) {
         currentStreak = currentStreak <= 0 ? currentStreak - 1 : -1;
       }
     }
     if (currentStreak > 0) maxStreak = Math.max(maxStreak, currentStreak);
 
-    // Lấy elo_after của player trong trận này (+ cộng lại phần ELO đã được Khiên Hộ Mệnh hồi phục nếu có)
+    // Nếu là trận thua có Khiên Hộ Mệnh: giữ nguyên elo_before (fallback elo_after + elo_restored nếu *_before bị null trên dòng cũ); ngược lại dùng elo_after
+    let playerEloBefore = null;
     let playerEloAfter = currentElo;
-    if (m.player1_id === playerId) playerEloAfter = m.p1_elo_after;
-    else if (m.player2_id === playerId) playerEloAfter = m.p2_elo_after;
-    else if (m.player1_partner_id === playerId) {
-      playerEloAfter = m.p1_partner_elo_after !== null ? m.p1_partner_elo_after : (m.p1_partner_elo_before + (m.p1_elo_after - m.p1_elo_before));
+    if (m.player1_id === playerId) {
+      playerEloBefore = m.p1_elo_before;
+      playerEloAfter = m.p1_elo_after;
+    } else if (m.player2_id === playerId) {
+      playerEloBefore = m.p2_elo_before;
+      playerEloAfter = m.p2_elo_after;
+    } else if (m.player1_partner_id === playerId) {
+      playerEloBefore = m.p1_partner_elo_before;
+      playerEloAfter = m.p1_partner_elo_after != null ? m.p1_partner_elo_after : (m.p1_partner_elo_before + (m.p1_elo_after - m.p1_elo_before));
     } else if (m.player2_partner_id === playerId) {
-      playerEloAfter = m.p2_partner_elo_after !== null ? m.p2_partner_elo_after : (m.p2_partner_elo_before + (m.p2_elo_after - m.p2_elo_before));
+      playerEloBefore = m.p2_partner_elo_before;
+      playerEloAfter = m.p2_partner_elo_after != null ? m.p2_partner_elo_after : (m.p2_partner_elo_before + (m.p2_elo_after - m.p2_elo_before));
     }
 
-    currentElo = Number(playerEloAfter) + shieldRestored;
+    if (hasShield) {
+      currentElo = playerEloBefore != null ? Number(playerEloBefore) : Number(playerEloAfter) + shieldRestored;
+    } else {
+      currentElo = Number(playerEloAfter);
+    }
     peakElo = Math.max(peakElo, currentElo);
   }
 
@@ -234,7 +246,7 @@ async function simulateRecalculation(client, { matchId, newMatchData = null, isV
   const timelineShieldMap = {};
   timelineShieldsRes.rows.forEach(r => {
     if (!timelineShieldMap[r.match_id]) timelineShieldMap[r.match_id] = {};
-    timelineShieldMap[r.match_id][r.user_id] = Number(r.elo_restored) || 0;
+    timelineShieldMap[r.match_id][r.user_id] = true;
   });
 
   // 4. Mô phỏng tuần tự theo thứ tự thời gian nghiêm ngặt

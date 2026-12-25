@@ -24,6 +24,10 @@ Thumbs.db
 # Local uploads
 backend/uploads/
 
+# Local PGlite / PostgreSQL data
+backend/local_pgdata/
+backend/pgdata/
+
 # Temporary scratch
 scratch/
 null

@@ -178,7 +178,7 @@ CLOUDINARY_API_SECRET=...
 
 * Nếu để `DATABASE_URL` là giá trị mẫu / bỏ trống → backend tự dùng **PGlite local** (`backend/local_pgdata/`), không cần cài Postgres.
 * Nếu muốn dùng Postgres remote (Supabase/Neon/...): điền `DATABASE_URL` thật, rồi chạy `node db/init.js` trong `backend/` cho schema gốc và áp các file `db/migrations/*.sql` theo thứ tự.
-* Tài khoản admin seed mặc định (tạo bởi `setup-local-db.js`): **SĐT `0999999999` / mật khẩu `admin123`** (hash bcrypt lại mỗi lần khởi động local).
+* Tài khoản admin seed mặc định (tạo bởi `setup-local-db.js`): **SĐT `0999999999` / mật khẩu `admin123`** (chỉ khởi tạo khi tạo DB local lần đầu, không reset mật khẩu admin đã tồn tại).
 
 3. Frontend (tùy chọn): tạo `frontend/.env.local` nếu API không ở `http://<hostname>:5000`:
 

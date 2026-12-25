@@ -16,9 +16,7 @@ async function setupLocalDb(existingDb) {
   try {
     const check = await db.query("SELECT 1 FROM information_schema.tables WHERE table_name = 'users'");
     if (check.rows.length > 0) {
-      console.log('[DB Setup] Bảng users đã tồn tại. Đảm bảo mật khẩu admin123...');
-      const hash = await bcrypt.hash('admin123', 10);
-      await db.query("UPDATE users SET password_hash = $1 WHERE role = 'admin'", [hash]);
+      console.log('[DB Setup] Bảng users đã tồn tại. Kiểm tra schema và cấu hình hệ thống...');
 
       // Đảm bảo có cột email trong users và is_claimed trong user_quests
       await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255)");
@@ -71,7 +69,7 @@ async function setupLocalDb(existingDb) {
         ON CONFLICT (key) DO NOTHING
       `);
 
-      console.log('[DB Setup] Hoàn tất kiểm tra admin và cấu hình hệ thống!');
+      console.log('[DB Setup] Hoàn tất kiểm tra schema và cấu hình hệ thống!');
       return db;
     }
   } catch (err) {
@@ -105,13 +103,18 @@ async function setupLocalDb(existingDb) {
     }
   }
 
-  // 3. Cập nhật mật khẩu chuẩn bcrypt cho admin123
-  console.log('[DB Setup] Tạo hash mật khẩu admin123...');
+  // 3. Khởi tạo mật khẩu chuẩn bcrypt cho tài khoản admin seed (0999999999)
   const hash = await bcrypt.hash('admin123', 10);
-  const adminCheck = await db.query("SELECT id FROM users WHERE phone_zalo = '0999999999'");
+  const SCHEMA_PLACEHOLDER_HASH = '$2b$10$wTf255n44B4mGXY9T9.u8eZ/rNqS5O0U0kRkY.qJ5K1A9oH9wA3.O';
+  const adminCheck = await db.query("SELECT id, password_hash FROM users WHERE phone_zalo = '0999999999'");
   if (adminCheck.rows.length > 0) {
-    await db.query("UPDATE users SET password_hash = $1 WHERE phone_zalo = '0999999999'", [hash]);
+    const existingHash = adminCheck.rows[0].password_hash;
+    if (!existingHash || existingHash === SCHEMA_PLACEHOLDER_HASH) {
+      console.log('[DB Setup] Khởi tạo hash mật khẩu admin123 cho tài khoản seed 0999999999...');
+      await db.query("UPDATE users SET password_hash = $1 WHERE phone_zalo = '0999999999'", [hash]);
+    }
   } else {
+    console.log('[DB Setup] Tạo tài khoản seed Admin 0999999999...');
     await db.query(
       `INSERT INTO users (full_name, phone_zalo, role, password_hash, status, is_blocked)
        VALUES ('Super Admin', '0999999999', 'admin', $1, 'active', false)`,
