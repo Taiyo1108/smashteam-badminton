@@ -8,10 +8,29 @@ import {
   Activity, ArrowRight, Flame, Calendar, MapPin, Pencil
 } from "lucide-react";
 import { API_URL } from "@/app/config";
+import { toVietnamDatetimeInput, vietnamInputToIso } from "@/app/utils/date";
 import { PageHeader, Modal, PillButton, EmptyState, CardSkeleton } from "@/app/components/ui";
 import { format } from "date-fns";
 import AnnouncementsTab from "./AnnouncementsTab";
 import SponsorsTab from "./SponsorsTab";
+
+interface FeaturedClubEvent {
+  id: string | number;
+  title?: string;
+  subtitle?: string;
+  event_date?: string;
+  location?: string;
+  badge?: string;
+  action_text?: string;
+  action_link?: string;
+  is_featured?: boolean;
+  status?: string;
+  participants_count?: number;
+  max_participants?: number;
+  description?: string;
+  results_summary?: string;
+  event_type?: string;
+}
 
 export default function ContentManagementPage() {
   // Sub-tabs State
@@ -37,6 +56,10 @@ export default function ContentManagementPage() {
   const [aboutSaving, setAboutSaving] = useState(false);
   const [aboutError, setAboutError] = useState("");
   // States for Featured Event Countdown Settings
+  const [featuredEvent, setFeaturedEvent] = useState<FeaturedClubEvent | null>(null);
+  const [featuredEventStatus, setFeaturedEventStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const [syncedFromNearest, setSyncedFromNearest] = useState(false);
+  const [confirmOverwriteOpen, setConfirmOverwriteOpen] = useState(false);
   const [eventForm, setEventForm] = useState({
     title: "",
     subtitle: "",
@@ -68,20 +91,13 @@ export default function ContentManagementPage() {
         setEventError("Chưa có buổi tập sắp tới nào để đồng bộ.");
         return;
       }
-      const toLocalInput = (v: string) => {
-        try {
-          const d = new Date(v);
-          if (isNaN(d.getTime())) return "";
-          const pad = (n: number) => String(n).padStart(2, "0");
-          return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-        } catch { return ""; }
-      };
       setEventForm((prev) => ({
         ...prev,
         title: nearest.title || prev.title,
-        date: toLocalInput(nearest.date_time) || prev.date,
+        date: toVietnamDatetimeInput(nearest.date_time) || prev.date,
         location: nearest.location || prev.location,
       }));
+      setSyncedFromNearest(true);
       setSyncInfo("Đã điền từ buổi tập gần nhất. Nhấn “Lưu cấu hình sự kiện” để hiển thị lên trang chủ.");
       setTimeout(() => setSyncInfo(""), 5000);
     } catch {
@@ -165,7 +181,20 @@ export default function ContentManagementPage() {
   // Fetch all settings
   const fetchSettings = async () => {
     try {
-      const res = await fetch(`${API_URL}/api/settings`);
+      const [res, featuredRes] = await Promise.all([
+        fetch(`${API_URL}/api/settings`),
+        fetch(`${API_URL}/api/events/featured`).catch(() => null),
+      ]);
+      let featuredOk = false;
+      let featuredData: FeaturedClubEvent | null = null;
+      if (featuredRes && featuredRes.ok) {
+        try {
+          featuredData = await featuredRes.json();
+          featuredOk = true;
+        } catch {
+          featuredOk = false;
+        }
+      }
       if (res.ok) {
         const data = await res.json();
         setSettings(data);
@@ -190,17 +219,39 @@ export default function ContentManagementPage() {
             })));
           }
         } catch {}
-        if (data) {
+        setSyncedFromNearest(false);
+        if (!featuredOk) {
+          setFeaturedEvent(null);
+          setFeaturedEventStatus("error");
+          setEventError("Không thể tải sự kiện nổi bật hiện tại. Vui lòng tải lại trang trước khi lưu.");
+        } else if (featuredData && featuredData.id) {
+          setFeaturedEvent(featuredData);
+          setFeaturedEventStatus("loaded");
           setEventForm({
-            title: data.featured_event_title || "Giải Đấu Cầu Lông SmashTeam Championship 2026",
-            subtitle: data.featured_event_subtitle || "Sự kiện quy tụ hơn 50 vợt thủ tranh cúp ELO Vàng, vinh danh tay vợt xuất sắc và phần thưởng tài trợ độc quyền.",
-            date: data.featured_event_date ? data.featured_event_date.substring(0, 16) : "2026-09-20T08:30",
-            location: data.featured_event_location || "Cụm Sân Cầu Lông Lan Anh, 291 CMT8, Q.10, TP.HCM",
-            badge: data.featured_event_badge || "GIẢI ĐẤU NỔI BẬT",
-            actionText: data.featured_event_action_text || "Đăng ký tham gia ngay",
-            actionLink: data.featured_event_action_link || "/schedule",
+            title: featuredData.title || "",
+            subtitle: featuredData.subtitle || "",
+            date: toVietnamDatetimeInput(featuredData.event_date) || "2026-09-20T08:30",
+            location: featuredData.location || "",
+            badge: featuredData.badge || "GIẢI ĐẤU NỔI BẬT",
+            actionText: featuredData.action_text || "Đăng ký tham gia ngay",
+            actionLink: featuredData.action_link || "/schedule",
             enabled: data.featured_event_enabled !== "false"
           });
+        } else {
+          setFeaturedEvent(null);
+          setFeaturedEventStatus("loaded");
+          if (data) {
+            setEventForm({
+              title: data.featured_event_title || "Giải Đấu Cầu Lông SmashTeam Championship 2026",
+              subtitle: data.featured_event_subtitle || "Sự kiện quy tụ hơn 50 vợt thủ tranh cúp ELO Vàng, vinh danh tay vợt xuất sắc và phần thưởng tài trợ độc quyền.",
+              date: toVietnamDatetimeInput(data.featured_event_date) || "2026-09-20T08:30",
+              location: data.featured_event_location || "Cụm Sân Cầu Lông Lan Anh, 291 CMT8, Q.10, TP.HCM",
+              badge: data.featured_event_badge || "GIẢI ĐẤU NỔI BẬT",
+              actionText: data.featured_event_action_text || "Đăng ký tham gia ngay",
+              actionLink: data.featured_event_action_link || "/schedule",
+              enabled: data.featured_event_enabled !== "false"
+            });
+          }
         }
         try {
           localStorage.setItem("site_settings_cache", JSON.stringify(data));
@@ -216,15 +267,23 @@ export default function ContentManagementPage() {
           ctaSecondaryText: data.homepage_hero_cta_secondary_text ?? "Khám phá hoạt động CLB",
           ctaSecondaryLink: data.homepage_hero_cta_secondary_link ?? "#recruitment-event-section",
         });
+      } else if (!featuredOk) {
+        setFeaturedEvent(null);
+        setFeaturedEventStatus("error");
+        setSyncedFromNearest(false);
+        setEventError("Không thể tải sự kiện nổi bật hiện tại. Vui lòng tải lại trang trước khi lưu.");
       }
     } catch (e) {
       console.error("Error fetching settings:", e);
+      setFeaturedEvent(null);
+      setFeaturedEventStatus("error");
+      setSyncedFromNearest(false);
+      setEventError("Không thể tải sự kiện nổi bật hiện tại. Vui lòng tải lại trang trước khi lưu.");
     }
   };
 
-  // Handle Save Featured Event Countdown
-  const handleSaveEvent = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Thực thi lưu cấu hình sự kiện nổi bật
+  const saveFeaturedEvent = async () => {
     setEventSaving(true);
     setEventError("");
     setEventSuccess(false);
@@ -241,6 +300,61 @@ export default function ContentManagementPage() {
         Authorization: `Bearer ${token}`
       };
 
+      const isoDate = vietnamInputToIso(eventForm.date);
+
+      if (featuredEvent?.id) {
+        // Cập nhật trực tiếp sự kiện nổi bật trong club_events (giữ nguyên các trường không sửa trên form)
+        const eventRes = await fetch(`${API_URL}/api/events/${featuredEvent.id}`, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            title: eventForm.title.trim(),
+            subtitle: eventForm.subtitle.trim(),
+            event_date: isoDate,
+            location: eventForm.location.trim(),
+            badge: eventForm.badge.trim() || "GIẢI ĐẤU NỔI BẬT",
+            action_text: eventForm.actionText.trim() || "Đăng ký tham gia ngay",
+            action_link: eventForm.actionLink.trim() || "/schedule",
+            is_featured: Boolean(featuredEvent.is_featured),
+            status: featuredEvent.status ?? "upcoming",
+            participants_count: featuredEvent.participants_count,
+            max_participants: featuredEvent.max_participants ?? 50,
+            description: featuredEvent.description ?? "",
+            results_summary: featuredEvent.results_summary ?? "",
+            event_type: featuredEvent.event_type || "tournament",
+          })
+        });
+
+        if (!eventRes.ok) {
+          if (eventRes.status === 401 || eventRes.status === 403) {
+            setEventError("Không có quyền lưu (phiên hết hạn). Đăng nhập lại tài khoản admin rồi thử lại.");
+          } else {
+            const errData = await eventRes.json().catch(() => ({}));
+            setEventError(errData.error || "Không thể cập nhật sự kiện nổi bật. Vui lòng thử lại.");
+          }
+          return;
+        }
+
+        // Lưu lại trạng thái bật/tắt sau khi PUT /api/events/:id vì endpoint có thể ép featured_event_enabled = true
+        const enabledRes = await fetch(`${API_URL}/api/settings/featured_event_enabled`, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ value: String(eventForm.enabled) })
+        });
+
+        if (enabledRes.ok) {
+          setSyncedFromNearest(false);
+          setEventSuccess(true);
+          setTimeout(() => setEventSuccess(false), 3500);
+          fetchSettings();
+        } else if (enabledRes.status === 401 || enabledRes.status === 403) {
+          setEventError("Không có quyền lưu (phiên hết hạn). Đăng nhập lại tài khoản admin rồi thử lại.");
+        } else {
+          setEventError("Lưu chưa trọn vẹn, không thể cập nhật trạng thái hiển thị. Vui lòng thử lại.");
+        }
+        return;
+      }
+
       const updates = [
         fetch(`${API_URL}/api/settings/featured_event_title`, {
           method: "PUT",
@@ -255,7 +369,7 @@ export default function ContentManagementPage() {
         fetch(`${API_URL}/api/settings/featured_event_date`, {
           method: "PUT",
           headers,
-          body: JSON.stringify({ value: eventForm.date })
+          body: JSON.stringify({ value: isoDate })
         }),
         fetch(`${API_URL}/api/settings/featured_event_location`, {
           method: "PUT",
@@ -286,6 +400,7 @@ export default function ContentManagementPage() {
 
       const results = await Promise.all(updates);
       if (results.every((r) => r.ok)) {
+        setSyncedFromNearest(false);
         setEventSuccess(true);
         setTimeout(() => setEventSuccess(false), 3500);
         fetchSettings();
@@ -299,6 +414,25 @@ export default function ContentManagementPage() {
     } finally {
       setEventSaving(false);
     }
+  };
+
+  // Handle Save Featured Event Countdown
+  const handleSaveEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (featuredEventStatus !== "loaded") {
+      setEventSuccess(false);
+      setEventError(
+        featuredEventStatus === "error"
+          ? "Không thể tải sự kiện nổi bật hiện tại. Vui lòng tải lại trang rồi thử lưu lại."
+          : "Đang tải sự kiện nổi bật hiện tại, vui lòng đợi giây lát rồi thử lại."
+      );
+      return;
+    }
+    if (featuredEvent?.id && syncedFromNearest) {
+      setConfirmOverwriteOpen(true);
+      return;
+    }
+    await saveFeaturedEvent();
   };
 
   // Save hero titles (batch update settings)
@@ -1839,6 +1973,39 @@ export default function ContentManagementPage() {
       </div>
         </div>
       )}
+
+      {/* CONFIRM OVERWRITE FEATURED EVENT MODAL */}
+      <Modal
+        open={confirmOverwriteOpen}
+        onClose={() => {
+          if (!eventSaving) setConfirmOverwriteOpen(false);
+        }}
+        title="Xác nhận ghi đè sự kiện nổi bật?"
+      >
+        <p className="text-sm text-slate-600 leading-relaxed">
+          Bạn đã đồng bộ thông tin từ buổi tập gần nhất. Lưu thay đổi sẽ ghi đè trực tiếp tiêu đề, thời gian và địa điểm của sự kiện{" "}
+          <strong>“{featuredEvent?.title || "sự kiện nổi bật hiện tại"}”</strong> trong danh sách sự kiện của CLB.
+        </p>
+        <div className="mt-6 flex justify-end gap-2">
+          <PillButton
+            variant="ghost"
+            disabled={eventSaving}
+            onClick={() => setConfirmOverwriteOpen(false)}
+          >
+            Hủy
+          </PillButton>
+          <PillButton
+            variant="danger"
+            loading={eventSaving}
+            onClick={async () => {
+              setConfirmOverwriteOpen(false);
+              await saveFeaturedEvent();
+            }}
+          >
+            Xác nhận ghi đè
+          </PillButton>
+        </div>
+      </Modal>
 
       {/* DELETE CONFIRM MODAL */}
       <Modal

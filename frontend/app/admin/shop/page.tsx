@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useDeferredValue } from "react";
+import { useState, useEffect, useDeferredValue, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { 
@@ -51,6 +51,8 @@ export default function AdminShopPage() {
   const [deliveringId, setDeliveringId] = useState<number | null>(null);
 
   const [pendingCoupon, setPendingCoupon] = useState<string | null>(null);
+  const [redemptionsLoaded, setRedemptionsLoaded] = useState(false);
+  const fetchIdRef = useRef(0);
 
   useEffect(() => {
     fetchData();
@@ -58,8 +60,12 @@ export default function AdminShopPage() {
   }, [activeTab]);
 
   const fetchData = async () => {
+    const requestId = ++fetchIdRef.current;
     setIsLoading(true);
     setErrorMessage(null);
+    if (activeTab === "redemptions") {
+      setRedemptionsLoaded(false);
+    }
     try {
       const token = localStorage.getItem("admin_token");
       if (!token) {
@@ -71,6 +77,7 @@ export default function AdminShopPage() {
 
       if (activeTab === "items") {
         const res = await fetch(`${API_URL}/api/shop/admin/shop-items`, { headers });
+        if (requestId !== fetchIdRef.current) return;
         if (res.ok) {
           setItems(await res.json());
         } else {
@@ -78,13 +85,16 @@ export default function AdminShopPage() {
         }
       } else if (activeTab === "redemptions") {
         const res = await fetch(`${API_URL}/api/shop/redemptions`, { headers });
+        if (requestId !== fetchIdRef.current) return;
         if (res.ok) {
           setPendingRedemptions(await res.json());
+          setRedemptionsLoaded(true);
         } else {
           setErrorMessage("Không thể tải danh sách chờ trao quà.");
         }
       } else {
         const res = await fetch(`${API_URL}/api/shop/admin/redemptions/history`, { headers });
+        if (requestId !== fetchIdRef.current) return;
         if (res.ok) {
           setHistory(await res.json());
         } else {
@@ -92,10 +102,13 @@ export default function AdminShopPage() {
         }
       }
     } catch (e) {
+      if (requestId !== fetchIdRef.current) return;
       console.error(e);
       setErrorMessage("Lỗi kết nối đến máy chủ.");
     } finally {
-      setIsLoading(false);
+      if (requestId === fetchIdRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -117,9 +130,9 @@ export default function AdminShopPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Khi danh sách redemptions tải xong và có coupon chờ → tự mở modal xác nhận
+  // Khi danh sách redemptions tải thành công và có coupon chờ → tự mở modal xác nhận
   useEffect(() => {
-    if (!pendingCoupon || activeTab !== "redemptions" || isLoading) return;
+    if (!pendingCoupon || activeTab !== "redemptions" || isLoading || !redemptionsLoaded) return;
     const matched = pendingRedemptions.find((r: any) => r.coupon_code === pendingCoupon);
     if (matched) {
       setSelectedRedemption(matched);
@@ -129,7 +142,7 @@ export default function AdminShopPage() {
     setPendingCoupon(null);
     // Xóa tham số khỏi thanh địa chỉ tránh reload lặp lại
     router.replace("/admin/shop");
-  }, [pendingCoupon, pendingRedemptions, activeTab, isLoading, router]);
+  }, [pendingCoupon, pendingRedemptions, activeTab, isLoading, redemptionsLoaded, router]);
 
   // Mở modal thêm sản phẩm
   const handleOpenAdd = () => {

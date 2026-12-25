@@ -45,6 +45,7 @@ export default function AdminQuestsPage() {
   const [editingQuest, setEditingQuest] = useState<Quest | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [deletingQuest, setDeletingQuest] = useState<any | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -101,6 +102,7 @@ export default function AdminQuestsPage() {
 
     setIsSubmitting(true);
     setError(null);
+    setPageError(null);
 
     try {
       const token = localStorage.getItem("admin_token");
@@ -153,6 +155,7 @@ export default function AdminQuestsPage() {
   const handleDeleteQuest = async () => {
     if (!deletingQuest) return;
     setIsDeleting(true);
+    setPageError(null);
     try {
       const token = localStorage.getItem("admin_token");
       const res = await fetch(`${API_URL}/api/admin/quests/${deletingQuest.id}`, {
@@ -166,11 +169,12 @@ export default function AdminQuestsPage() {
         fetchQuests();
       } else {
         setNotice(null);
-        setError(data.error || "Không thể xóa nhiệm vụ.");
+        setPageError(data.error || "Không thể xóa nhiệm vụ.");
         setDeletingQuest(null);
       }
     } catch (e) {
-      setError("Lỗi kết nối.");
+      setNotice(null);
+      setPageError("Lỗi kết nối.");
       setDeletingQuest(null);
     } finally {
       setIsDeleting(false);
@@ -178,6 +182,7 @@ export default function AdminQuestsPage() {
   };
 
   const toggleQuest = async (questId: number, currentActive: boolean) => {
+    setPageError(null);
     try {
       const token = localStorage.getItem("admin_token");
       const res = await fetch(`${API_URL}/api/admin/quests/${questId}/toggle`, {
@@ -198,6 +203,8 @@ export default function AdminQuestsPage() {
   };
 
   const handleOpenEditQuest = (q: Quest) => {
+    setError(null);
+    setPageError(null);
     setEditingQuest(q);
     setTitle(q.title);
     setDescription(q.description || "");
@@ -210,6 +217,8 @@ export default function AdminQuestsPage() {
   };
 
   const handleOpenCreateQuest = () => {
+    setError(null);
+    setPageError(null);
     setEditingQuest(null);
     setTitle("");
     setDescription("");
@@ -243,6 +252,7 @@ export default function AdminQuestsPage() {
   };
 
   const handleOpenAwardModal = (quest: Quest) => {
+    setPageError(null);
     setSelectedQuestForAward(quest);
     setSelectedMemberIds([]);
     setAwardSearch("");
@@ -409,6 +419,23 @@ export default function AdminQuestsPage() {
         <p className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-100 px-4 py-3 rounded-2xl font-medium">
           {notice}
         </p>
+      )}
+
+      {pageError && (
+        <div className="flex items-center justify-between gap-3 text-sm text-rose-700 bg-rose-50 border border-rose-100 px-4 py-3 rounded-2xl font-medium">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{pageError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPageError(null)}
+            aria-label="Đóng thông báo lỗi"
+            className="text-rose-500 hover:text-rose-700 p-1 rounded-lg transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       )}
 
       {/* Stats Counter Bar */}
