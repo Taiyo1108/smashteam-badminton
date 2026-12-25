@@ -11,6 +11,7 @@ interface QrScannerProps {
 
 export default function QrScanner({ onScanSuccess, onScanFailure, onClose }: QrScannerProps) {
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const pendingOpRef = useRef<Promise<void>>(Promise.resolve());
   // Giữ callbacks trong ref để effect chỉ chạy 1 lần, không restart camera mỗi render
   const successRef = useRef(onScanSuccess);
   const failureRef = useRef(onScanFailure);
@@ -19,39 +20,78 @@ export default function QrScanner({ onScanSuccess, onScanFailure, onClose }: QrS
 
   useEffect(() => {
     let cancelled = false;
-    const html5Qrcode = new Html5Qrcode("qr-reader-container");
-    scannerRef.current = html5Qrcode;
+    let startFinished = false;
+
+    const safeClear = (scanner: Html5Qrcode) => {
+      try {
+        const result = scanner.clear() as unknown;
+        if (result instanceof Promise) result.catch(() => {});
+      } catch {}
+    };
+
+    const stopAndClear = (scanner: Html5Qrcode): Promise<void> => {
+      if (!scanner.isScanning) {
+        safeClear(scanner);
+        return Promise.resolve();
+      }
+      try {
+        return scanner
+          .stop()
+          .catch(() => {})
+          .finally(() => {
+            safeClear(scanner);
+          });
+      } catch {
+        safeClear(scanner);
+        return Promise.resolve();
+      }
+    };
 
     const config = { fps: 10, qrbox: { width: 220, height: 220 } };
 
-    html5Qrcode.start(
-      { facingMode: "environment" },
-      config,
-      (decodedText) => {
-        successRef.current(decodedText);
-      },
-      (errorMessage) => {
-        failureRef.current?.(errorMessage);
-      }
-    ).catch((err) => {
-      if (!cancelled) console.error("Failed to start scanner:", err);
-    });
+    // Tuần tự hóa thao tác khởi động/dừng để an toàn khi React StrictMode mount hai lần
+    pendingOpRef.current = pendingOpRef.current
+      .catch(() => {})
+      .then(async () => {
+        if (cancelled || !document.getElementById("qr-reader-container")) return;
+
+        const html5Qrcode = new Html5Qrcode("qr-reader-container");
+        scannerRef.current = html5Qrcode;
+
+        try {
+          await html5Qrcode.start(
+            { facingMode: "environment" },
+            config,
+            (decodedText) => {
+              successRef.current(decodedText);
+            },
+            (errorMessage) => {
+              failureRef.current?.(errorMessage);
+            }
+          );
+          startFinished = true;
+          if (cancelled) {
+            if (scannerRef.current === html5Qrcode) {
+              scannerRef.current = null;
+            }
+            await stopAndClear(html5Qrcode);
+          }
+        } catch (err) {
+          startFinished = true;
+          if (scannerRef.current === html5Qrcode) {
+            scannerRef.current = null;
+          }
+          if (!cancelled) console.error("Failed to start scanner:", err);
+          safeClear(html5Qrcode);
+        }
+      });
 
     return () => {
       cancelled = true;
       const scanner = scannerRef.current;
       scannerRef.current = null;
-      if (scanner) {
-        // stop rồi clear để giải phóng camera + DOM đúng cách
-        // (clear() có thể trả void hoặc Promise tùy bản html5-qrcode)
-        scanner.stop()
-          .catch(() => {})
-          .finally(() => {
-            try {
-              const result = scanner.clear() as unknown;
-              if (result instanceof Promise) result.catch(() => {});
-            } catch {}
-          });
+      if (scanner && startFinished) {
+        pendingOpRef.current = stopAndClear(scanner);
       }
     };
   }, []);

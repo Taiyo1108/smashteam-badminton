@@ -10,7 +10,7 @@ import {
   QrCode, Search, History, Users, Activity, CheckCircle2,
   Info, Award, Flame, ArrowUpRight, Crown, ArrowRight, Phone, LogOut
 } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { API_URL } from "@/app/config";
 import AvatarWithFrame from "@/app/components/AvatarWithFrame";
 import RankingHubSection from "@/app/components/ranking/RankingHubSection";
@@ -58,6 +58,19 @@ function parseJsonSetting<T>(value: unknown, fallback: T): T {
   }
 }
 
+// Chuẩn hóa dữ liệu chi tiết buổi đánh từ GET /api/sessions/:id về dạng hiển thị thẻ tâm điểm
+function mapSessionDetailToHighlight(detail: Record<string, unknown>) {
+  const session = detail.session as Record<string, unknown>;
+  return {
+    ...session,
+    available_slots: detail.availableSlots,
+    capacity: detail.capacity,
+    is_full: detail.isFull,
+    user_attendance: detail.userStatus,
+    user_waitlist: detail.userWaitlist,
+  };
+}
+
 export default function Home() {
   const router = useRouter();
 
@@ -65,7 +78,13 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<"intro" | "leaderboard" | "schedule" | "media">("intro");
 
   // Hỗ trợ mở thẳng tab Lịch đánh kèm buổi đánh cụ thể qua URL /?tab=schedule&session=<id>
-  const [requestedSessionId, setRequestedSessionId] = useState<string | null>(null);
+  const [requestedSession, setRequestedSession] = useState<{ id: string; seq: number } | null>(null);
+  const requestSeqRef = useRef(0);
+  const selectionVersionRef = useRef(0);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightedSessionIdRef = useRef<string | null>(null);
+  const sessionsRefreshSeqRef = useRef(0);
+  const highlightRefreshAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -83,7 +102,7 @@ export default function Home() {
     if (sessionParam) {
       setActiveTab("schedule");
       setScheduleViewMode("upcoming");
-      setRequestedSessionId(sessionParam);
+      setRequestedSession({ id: sessionParam, seq: ++requestSeqRef.current });
     }
 
     const handleOpenSessionEvent = (e: Event) => {
@@ -91,7 +110,7 @@ export default function Home() {
       if (sid) {
         setActiveTab("schedule");
         setScheduleViewMode("upcoming");
-        setRequestedSessionId(sid);
+        setRequestedSession({ id: String(sid), seq: ++requestSeqRef.current });
       }
     };
     const handleRefreshSessionsEvent = () => {
@@ -102,6 +121,11 @@ export default function Home() {
     return () => {
       window.removeEventListener("smashteam:open-session", handleOpenSessionEvent);
       window.removeEventListener("smashteam:sessions-refresh", handleRefreshSessionsEvent);
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+      highlightRefreshAbortRef.current?.abort();
     };
   }, []);
 
@@ -209,55 +233,73 @@ export default function Home() {
 
   // Sessions / Schedule data
   const [upcomingSessions, setUpcomingSessions] = useState<any[]>([]);
+  const [upcomingSessionsLoaded, setUpcomingSessionsLoaded] = useState(false);
   const [pastSessions, setPastSessions] = useState<any[]>([]);
   const [scheduleViewMode, setScheduleViewMode] = useState<"upcoming" | "history">("upcoming");
   const [upcomingSessionHighlight, setUpcomingSessionHighlight] = useState<any>(null);
   const [updatingRsvp, setUpdatingRsvp] = useState(false);
   const [rsvpToast, setRsvpToast] = useState<string | null>(null);
 
-  // Khi requestedSessionId hoặc upcomingSessions thay đổi, tự động chọn đúng buổi tập được yêu cầu và cuộn đến màn hình đăng ký của buổi đó
   useEffect(() => {
-    if (!requestedSessionId) return;
-    const target = upcomingSessions.find((s) => s.id === requestedSessionId);
+    highlightedSessionIdRef.current = upcomingSessionHighlight?.id
+      ? String(upcomingSessionHighlight.id)
+      : null;
+  }, [upcomingSessionHighlight]);
+
+  const scheduleScrollToFeaturedSession = () => {
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
+      const el = document.getElementById("featured-session-registration-card");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 150);
+  };
+
+  // Khi có yêu cầu mở buổi tập cụ thể và danh sách buổi tập đã tải xong, chọn đúng buổi đó một lần rồi xóa yêu cầu
+  useEffect(() => {
+    if (!requestedSession || !upcomingSessionsLoaded) return;
+    const { id: targetId, seq: reqSeq } = requestedSession;
+    const target = upcomingSessions.find((s) => String(s.id) === String(targetId));
     if (target) {
+      selectionVersionRef.current += 1;
+      highlightRefreshAbortRef.current?.abort();
       setUpcomingSessionHighlight(target);
-      setTimeout(() => {
-        const el = document.getElementById("featured-session-registration-card");
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-      }, 150);
+      setRequestedSession((curr) => (curr?.seq === reqSeq ? null : curr));
+      scheduleScrollToFeaturedSession();
       return;
     }
 
     // Phòng trường hợp buổi đánh nằm ngoài top 10 mặc định -> tải trực tiếp chi tiết buổi đánh đó
+    const requestVersion = selectionVersionRef.current;
+    const controller = new AbortController();
     const token =
       typeof window !== "undefined"
         ? localStorage.getItem("admin_token") || localStorage.getItem("token")
         : null;
     const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-    fetch(`${API_URL}/api/sessions/${requestedSessionId}`, { headers })
+    fetch(`${API_URL}/api/sessions/${targetId}`, { headers, signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((detail) => {
+        if (controller.signal.aborted || selectionVersionRef.current !== requestVersion) return;
         if (detail?.session) {
-          setUpcomingSessionHighlight({
-            ...detail.session,
-            available_slots: detail.availableSlots,
-            capacity: detail.capacity,
-            is_full: detail.isFull,
-            user_attendance: detail.userStatus,
-            user_waitlist: detail.userWaitlist,
-          });
-          setTimeout(() => {
-            const el = document.getElementById("featured-session-registration-card");
-            if (el) {
-              el.scrollIntoView({ behavior: "smooth", block: "center" });
-            }
-          }, 150);
+          selectionVersionRef.current += 1;
+          highlightRefreshAbortRef.current?.abort();
+          setUpcomingSessionHighlight(mapSessionDetailToHighlight(detail));
+          scheduleScrollToFeaturedSession();
         }
+        setRequestedSession((curr) => (curr?.seq === reqSeq ? null : curr));
       })
-      .catch(() => {});
-  }, [requestedSessionId, upcomingSessions]);
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setRequestedSession((curr) => (curr?.seq === reqSeq ? null : curr));
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [requestedSession, upcomingSessions, upcomingSessionsLoaded]);
 
   const showToast = (msg: string) => {
     setRsvpToast(msg);
@@ -314,7 +356,7 @@ export default function Home() {
             }
             setCurrentUser(data.player);
             if (data.upcomingSession) {
-              setUpcomingSessionHighlight(data.upcomingSession);
+              setUpcomingSessionHighlight((prev: unknown) => prev ?? data.upcomingSession);
             }
           }
         })
@@ -401,6 +443,8 @@ export default function Home() {
   }, []);
 
   const fetchSessions = () => {
+    const refreshSeq = ++sessionsRefreshSeqRef.current;
+    highlightRefreshAbortRef.current?.abort();
     const token = getAuthToken();
     const headers: Record<string, string> = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -408,18 +452,55 @@ export default function Home() {
     fetch(`${API_URL}/api/sessions?t=${Date.now()}`, { headers })
       .then(res => res.ok ? res.json() : [])
       .then(data => {
+        if (refreshSeq !== sessionsRefreshSeqRef.current) return;
         if (Array.isArray(data)) {
           setUpcomingSessions(data);
+          const currentHighlightId = highlightedSessionIdRef.current;
+          const matchInList = currentHighlightId
+            ? data.find((s) => String(s.id) === currentHighlightId)
+            : null;
+
           if (data.length > 0) {
             setUpcomingSessionHighlight((prev: any) => {
               if (!prev) return data[0];
-              const match = data.find((s: any) => s.id === prev.id);
-              return match || data[0];
+              const match = data.find((s: any) => String(s.id) === String(prev.id));
+              return match || prev;
             });
+          }
+
+          // Nếu buổi đang chọn nằm ngoài danh sách top 10 trả về -> tải lại chi tiết buổi đó tại chỗ (không cuộn)
+          if (currentHighlightId && !matchInList) {
+            const controller = new AbortController();
+            highlightRefreshAbortRef.current = controller;
+            const selectionVersion = selectionVersionRef.current;
+
+            fetch(`${API_URL}/api/sessions/${currentHighlightId}?t=${Date.now()}`, {
+              headers,
+              signal: controller.signal,
+            })
+              .then((res) => (res.ok ? res.json() : null))
+              .then((detail) => {
+                if (
+                  controller.signal.aborted ||
+                  refreshSeq !== sessionsRefreshSeqRef.current ||
+                  selectionVersionRef.current !== selectionVersion ||
+                  highlightedSessionIdRef.current !== currentHighlightId
+                ) {
+                  return;
+                }
+                if (detail?.session) {
+                  const mapped = mapSessionDetailToHighlight(detail);
+                  setUpcomingSessionHighlight((prev: { id?: unknown } | null) =>
+                    prev && String(prev.id) === currentHighlightId ? mapped : prev
+                  );
+                }
+              })
+              .catch(() => {});
           }
         }
       })
-      .catch(e => console.error("Error loading upcoming sessions:", e));
+      .catch(e => console.error("Error loading upcoming sessions:", e))
+      .finally(() => setUpcomingSessionsLoaded(true));
 
     fetch(`${API_URL}/api/sessions?history=true&t=${Date.now()}`, { headers })
       .then(res => res.ok ? res.json() : [])
@@ -1191,6 +1272,9 @@ export default function Home() {
                           </span>
                           <button
                             onClick={() => {
+                              selectionVersionRef.current += 1;
+                              highlightRefreshAbortRef.current?.abort();
+                              setRequestedSession(null);
                               setUpcomingSessionHighlight(session);
                               window.scrollTo({ top: 350, behavior: "smooth" });
                             }}

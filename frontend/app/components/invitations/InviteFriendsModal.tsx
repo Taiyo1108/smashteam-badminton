@@ -99,6 +99,8 @@ export default function InviteFriendsModal({
   } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const fetchRequestIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -115,10 +117,18 @@ export default function InviteFriendsModal({
   const fetchCandidates = useCallback(
     async (pageNum: number, append: boolean) => {
       if (!session?.id) return;
+
+      // Hủy yêu cầu cũ để phản hồi chậm không ghi đè hoặc trộn vào kết quả mới hơn
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const requestId = ++fetchRequestIdRef.current;
+
       if (append) {
         setLoadingMore(true);
       } else {
         setLoading(true);
+        setLoadingMore(false);
         setLoadError(null);
       }
 
@@ -135,9 +145,11 @@ export default function InviteFriendsModal({
           {
             headers: getInviteAuthHeaders(),
             cache: "no-store",
+            signal: controller.signal,
           }
         );
         const data = await res.json();
+        if (requestId !== fetchRequestIdRef.current || controller.signal.aborted) return;
         if (!res.ok) {
           setLoadError(data.error || "Không thể tải danh sách thành viên.");
           return;
@@ -156,11 +168,20 @@ export default function InviteFriendsModal({
         setTotalMembers(Number(data.pagination?.total || data.counts?.all || list.length));
         setPage(pageNum);
         setHasMore(Boolean(data.pagination?.has_more));
-      } catch {
+      } catch (err) {
+        if (
+          requestId !== fetchRequestIdRef.current ||
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
         setLoadError("Lỗi kết nối máy chủ khi tải danh sách đồng đội.");
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (requestId === fetchRequestIdRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [session?.id, debouncedSearch]
@@ -170,6 +191,10 @@ export default function InviteFriendsModal({
   useEffect(() => {
     if (!isOpen) return;
     fetchCandidates(1, false);
+    return () => {
+      abortControllerRef.current?.abort();
+      fetchRequestIdRef.current += 1;
+    };
   }, [isOpen, debouncedSearch, fetchCandidates]);
 
   // Reset form nhẹ khi mở modal mới
