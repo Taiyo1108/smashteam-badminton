@@ -234,7 +234,8 @@ router.post('/sessions', async (req, res) => {
     const tStart = session_start ? toVietnamIso(session_start) : toVietnamIso(sessionDateTime);
     const startDateObj = new Date(tStart);
     const tEnd = session_end ? toVietnamIso(session_end) : new Date(startDateObj.getTime() + 2 * 3600000).toISOString();
-    const resOpen = reservation_open_at ? toVietnamIso(reservation_open_at) : new Date(startDateObj.getTime() - 3 * 86400000).toISOString();
+    // Mở đăng ký ngay lập tức từ thời điểm tạo buổi đánh (không giới hạn thời gian đăng ký sớm)
+    const resOpen = reservation_open_at ? toVietnamIso(reservation_open_at) : new Date().toISOString();
     const resDeadline = reservation_deadline ? toVietnamIso(reservation_deadline) : new Date(startDateObj.getTime() - 2 * 3600000).toISOString();
     const checkinOpen = checkin_open_at ? toVietnamIso(checkin_open_at) : new Date(startDateObj.getTime() - 30 * 60000).toISOString();
     const checkinClose = checkin_close_at ? toVietnamIso(checkin_close_at) : new Date(startDateObj.getTime() + 30 * 60000).toISOString();
@@ -377,8 +378,15 @@ router.put('/sessions/:id', async (req, res) => {
 
     const updatedSession = result.rows[0];
 
-    // Nếu session được đóng (is_closed = true), tự động kích hoạt phạt Thẻ vàng No-show cho người không điểm danh
+    // Nếu session được đóng (is_closed = true), tự động hủy các lời mời chưa phản hồi và kích hoạt xét No-show
     if (updatedSession && updatedSession.is_closed) {
+      await db.query(
+        `UPDATE session_invitations
+         SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
+         WHERE session_id = $1::uuid AND status IN ('PENDING', 'VIEWED')`,
+        [id]
+      ).catch((invErr) => console.error('Error cancelling pending session invitations:', invErr));
+
       try {
         const { processNoShowDisciplineForClosedSession } = require('../services/memberManagementService');
         await processNoShowDisciplineForClosedSession(id, req.user.id);
@@ -1646,10 +1654,18 @@ router.post('/members/:id/reset-password', async (req, res) => {
       const saltRounds = 10;
       const passwordHash = await bcrypt.hash(newPass, saltRounds);
 
-      await db.query('BEGIN');
-      await db.query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, user.id]);
-      await db.query('UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND used_at IS NULL', [user.id]);
-      await db.query('COMMIT');
+      const client = await db.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, user.id]);
+        await client.query('UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND used_at IS NULL', [user.id]);
+        await client.query('COMMIT');
+      } catch (txErr) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw txErr;
+      } finally {
+        client.release();
+      }
 
       return res.json({
         success: true,
@@ -1658,7 +1674,6 @@ router.post('/members/:id/reset-password', async (req, res) => {
       });
     }
   } catch (error) {
-    await db.query('ROLLBACK').catch(() => {});
     console.error('Error admin reset password:', error);
     res.status(500).json({ error: 'Lỗi máy chủ khi đặt lại mật khẩu.' });
   }

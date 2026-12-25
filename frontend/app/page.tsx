@@ -64,6 +64,47 @@ export default function Home() {
   // Active section tab: "intro" | "leaderboard" | "schedule" | "media"
   const [activeTab, setActiveTab] = useState<"intro" | "leaderboard" | "schedule" | "media">("intro");
 
+  // Hỗ trợ mở thẳng tab Lịch đánh kèm buổi đánh cụ thể qua URL /?tab=schedule&session=<id>
+  const [requestedSessionId, setRequestedSessionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab");
+    const sessionParam = params.get("session");
+    if (
+      tabParam === "intro" ||
+      tabParam === "leaderboard" ||
+      tabParam === "schedule" ||
+      tabParam === "media"
+    ) {
+      setActiveTab(tabParam);
+    }
+    if (sessionParam) {
+      setActiveTab("schedule");
+      setScheduleViewMode("upcoming");
+      setRequestedSessionId(sessionParam);
+    }
+
+    const handleOpenSessionEvent = (e: Event) => {
+      const sid = (e as CustomEvent)?.detail?.sessionId;
+      if (sid) {
+        setActiveTab("schedule");
+        setScheduleViewMode("upcoming");
+        setRequestedSessionId(sid);
+      }
+    };
+    const handleRefreshSessionsEvent = () => {
+      fetchSessions();
+    };
+    window.addEventListener("smashteam:open-session", handleOpenSessionEvent);
+    window.addEventListener("smashteam:sessions-refresh", handleRefreshSessionsEvent);
+    return () => {
+      window.removeEventListener("smashteam:open-session", handleOpenSessionEvent);
+      window.removeEventListener("smashteam:sessions-refresh", handleRefreshSessionsEvent);
+    };
+  }, []);
+
   // Cấu hình các tab điều hướng trang chủ (dùng chung cho desktop + mobile)
   const homeTabs = [
     { id: "intro", label: "Giới thiệu", shortLabel: "Giới thiệu", icon: Sparkles },
@@ -173,6 +214,50 @@ export default function Home() {
   const [upcomingSessionHighlight, setUpcomingSessionHighlight] = useState<any>(null);
   const [updatingRsvp, setUpdatingRsvp] = useState(false);
   const [rsvpToast, setRsvpToast] = useState<string | null>(null);
+
+  // Khi requestedSessionId hoặc upcomingSessions thay đổi, tự động chọn đúng buổi tập được yêu cầu và cuộn đến màn hình đăng ký của buổi đó
+  useEffect(() => {
+    if (!requestedSessionId) return;
+    const target = upcomingSessions.find((s) => s.id === requestedSessionId);
+    if (target) {
+      setUpcomingSessionHighlight(target);
+      setTimeout(() => {
+        const el = document.getElementById("featured-session-registration-card");
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 150);
+      return;
+    }
+
+    // Phòng trường hợp buổi đánh nằm ngoài top 10 mặc định -> tải trực tiếp chi tiết buổi đánh đó
+    const token =
+      typeof window !== "undefined"
+        ? localStorage.getItem("admin_token") || localStorage.getItem("token")
+        : null;
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    fetch(`${API_URL}/api/sessions/${requestedSessionId}`, { headers })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((detail) => {
+        if (detail?.session) {
+          setUpcomingSessionHighlight({
+            ...detail.session,
+            available_slots: detail.availableSlots,
+            capacity: detail.capacity,
+            is_full: detail.isFull,
+            user_attendance: detail.userStatus,
+            user_waitlist: detail.userWaitlist,
+          });
+          setTimeout(() => {
+            const el = document.getElementById("featured-session-registration-card");
+            if (el) {
+              el.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+          }, 150);
+        }
+      })
+      .catch(() => {});
+  }, [requestedSessionId, upcomingSessions]);
 
   const showToast = (msg: string) => {
     setRsvpToast(msg);
@@ -993,7 +1078,10 @@ export default function Home() {
 
             {/* FEATURED NEXT MATCH CARD */}
             {scheduleViewMode === "upcoming" && upcomingSessionHighlight && (
-              <div className="bg-gradient-to-br from-secondary via-[#190e38] to-secondary rounded-3xl p-6 sm:p-8 text-white relative overflow-hidden shadow-2xl border border-primary/30 space-y-6">
+              <div
+                id="featured-session-registration-card"
+                className="bg-gradient-to-br from-secondary via-[#190e38] to-secondary rounded-3xl p-6 sm:p-8 text-white relative overflow-hidden shadow-2xl border border-primary/30 space-y-6 scroll-mt-24"
+              >
                 {/* Purple decorative spotlight */}
                 <div className="absolute top-0 right-0 w-64 h-64 bg-primary/20 rounded-full blur-3xl pointer-events-none" />
                 
@@ -1112,7 +1200,7 @@ export default function Home() {
                                 : "bg-secondary text-white hover:bg-slate-800"
                             }`}
                           >
-                            <span>{upcomingSessionHighlight?.id === session.id ? "Đang chọn" : "Giữ chỗ / Chi tiết"}</span>
+                            <span>{upcomingSessionHighlight?.id === session.id ? "Đang chọn" : "Đăng ký / Chi tiết"}</span>
                             <ChevronRight className="w-3.5 h-3.5" />
                           </button>
                         </div>

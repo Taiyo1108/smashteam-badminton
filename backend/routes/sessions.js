@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const db = require('../db');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, isAdmin } = require('../middleware/auth');
 const {
   getSessionDetails,
   reserveSession,
@@ -13,6 +13,15 @@ const {
   processQrCheckIn,
   processQrCheckOut
 } = require('../services/sessionReservationService');
+const {
+  getInviteCandidates,
+  sendSessionInvitations,
+  getSentInvitations,
+  getMyReceivedInvitations,
+  markInvitationsViewed,
+  respondToInvitation,
+  getInvitationAnalytics
+} = require('../services/sessionInvitationService');
 
 // Middleware giải mã token tùy chọn (nếu có)
 const optionalAuth = (req, res, next) => {
@@ -103,6 +112,121 @@ router.get('/', optionalAuth, async (req, res) => {
   }
 });
 
+// ============================================================================
+// INVITATION ROUTES (Đặt TRƯỚC router.get('/:id') để không bị nuốt route tĩnh)
+// ============================================================================
+
+// GET /api/sessions/invitations/me - Lấy danh sách lời mời tham gia của thành viên hiện tại
+router.get('/invitations/me', authenticateToken, async (req, res) => {
+  try {
+    const data = await getMyReceivedInvitations(req.user.id, {
+      filter: req.query.filter,
+      page: req.query.page,
+      limit: req.query.limit
+    });
+    res.json(data);
+  } catch (error) {
+    console.error('Error in GET /api/sessions/invitations/me:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Không thể tải danh sách lời mời.' });
+  }
+});
+
+// POST /api/sessions/invitations/mark-viewed - Đánh dấu đã xem lời mời
+router.post('/invitations/mark-viewed', authenticateToken, async (req, res) => {
+  try {
+    const data = await markInvitationsViewed(req.user.id, {
+      invitationIds: req.body?.invitation_ids || req.body?.invitationIds || null
+    });
+    res.json({ success: true, ...data });
+  } catch (error) {
+    console.error('Error in POST /api/sessions/invitations/mark-viewed:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Không thể cập nhật trạng thái đã xem.' });
+  }
+});
+
+// PATCH /api/sessions/invitations/:invitationId/respond - Phản hồi lời mời (ACCEPT / DECLINE / VIEW)
+router.patch('/invitations/:invitationId/respond', authenticateToken, async (req, res) => {
+  try {
+    const { invitationId } = req.params;
+    const { action } = req.body || {};
+    const result = await respondToInvitation(invitationId, req.user.id, { action });
+    res.json(result);
+  } catch (error) {
+    if (error.code === 'SESSION_FULL') {
+      return res.status(409).json({
+        error: error.message,
+        isFull: true,
+        canJoinWaitlist: true
+      });
+    }
+    console.error('Error in PATCH /api/sessions/invitations/:invitationId/respond:', error);
+    res.status(error.statusCode || 400).json({ error: error.message || 'Không thể phản hồi lời mời.' });
+  }
+});
+
+// GET /api/sessions/:id/invite-candidates - Danh sách gợi ý rủ đồng đội (Smart Match Sets Ranking + Privacy-First)
+router.get('/:id/invite-candidates', authenticateToken, async (req, res) => {
+  try {
+    const data = await getInviteCandidates(req.params.id, req.user.id, {
+      search: req.query.search,
+      filter: req.query.filter,
+      page: req.query.page,
+      limit: req.query.limit
+    });
+    res.json(data);
+  } catch (error) {
+    console.error('Error in GET /api/sessions/:id/invite-candidates:', error);
+    res.status(error.statusCode || 400).json({
+      error: error.message || 'Không thể tải danh sách đồng đội.',
+      code: error.code
+    });
+  }
+});
+
+// POST /api/sessions/:id/invitations - Gửi lời mời hàng loạt cho nhiều đồng đội
+router.post('/:id/invitations', authenticateToken, async (req, res) => {
+  try {
+    const inviteeIds = req.body?.invitee_ids || req.body?.inviteeIds || [];
+    const message = req.body?.message || '';
+    const result = await sendSessionInvitations(req.params.id, req.user.id, {
+      inviteeIds,
+      message
+    });
+    res.json(result);
+  } catch (error) {
+    console.error('Error in POST /api/sessions/:id/invitations:', error);
+    res.status(error.statusCode || 400).json({
+      error: error.message || 'Không thể gửi lời mời.',
+      code: error.code
+    });
+  }
+});
+
+// GET /api/sessions/:id/invitations/sent - Xem danh sách lời mời đã gửi của bản thân (Privacy-First)
+router.get('/:id/invitations/sent', authenticateToken, async (req, res) => {
+  try {
+    const data = await getSentInvitations(req.params.id, req.user.id);
+    res.json(data);
+  } catch (error) {
+    console.error('Error in GET /api/sessions/:id/invitations/sent:', error);
+    res.status(error.statusCode || 400).json({
+      error: error.message || 'Không thể tải danh sách lời mời đã gửi.',
+      code: error.code
+    });
+  }
+});
+
+// GET /api/sessions/:id/invitations/analytics - Thống kê hiệu quả chuyển đổi lời mời (Chỉ Admin)
+router.get('/:id/invitations/analytics', authenticateToken, isAdmin, async (req, res) => {
+  try {
+    const data = await getInvitationAnalytics({ sessionId: req.params.id });
+    res.json(data);
+  } catch (error) {
+    console.error('Error in GET /api/sessions/:id/invitations/analytics:', error);
+    res.status(error.statusCode || 400).json({ error: error.message || 'Không thể tải thống kê lời mời.' });
+  }
+});
+
 // GET /api/sessions/:id - Lấy chi tiết buổi tập kèm số liệu slots, timing và trạng thái cá nhân
 router.get('/:id', optionalAuth, async (req, res) => {
   try {
@@ -121,7 +245,8 @@ router.post('/:id/reserve', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
     const userId = req.user.id;
-    const result = await reserveSession(id, userId);
+    const invitationId = req.body?.invitation_id || req.body?.invitationId || null;
+    const result = await reserveSession(id, userId, { invitationId });
     res.json(result);
   } catch (error) {
     if (error.code === 'SESSION_FULL') {

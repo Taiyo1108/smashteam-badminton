@@ -26,7 +26,7 @@ async function getModeRanking(userId, elo, mode = 'singles') {
        FROM users 
        WHERE role IN ('member', 'admin') 
          AND full_name != 'Super Admin' 
-         AND phone_zalo != '0999999999'
+         AND (phone_zalo IS NULL OR phone_zalo != '0999999999')
          AND ${eloCol} > $1`,
       [score]
     );
@@ -38,7 +38,7 @@ async function getModeRanking(userId, elo, mode = 'singles') {
        FROM users 
        WHERE role IN ('member', 'admin') 
          AND full_name != 'Super Admin' 
-         AND phone_zalo != '0999999999'`
+         AND (phone_zalo IS NULL OR phone_zalo != '0999999999')`
     );
     const totalPlayers = totalRes.rows[0]?.total || 1;
 

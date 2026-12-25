@@ -70,7 +70,8 @@ async function getSessionDetails(sessionId, userId = null) {
   const checkoutOpen = session.checkout_open_at ? new Date(session.checkout_open_at) : new Date(tStart.getTime() + 30 * 60000);
   const checkoutClose = session.checkout_close_at ? new Date(session.checkout_close_at) : new Date(sessionEnd.getTime() + 60 * 60000);
 
-  const canReserve = now >= resOpen && now < resDeadline && !session.is_closed;
+  // Không giới hạn thời gian mở đăng ký sớm — ngay khi tạo buổi đánh là có thể đăng ký cho tới hạn chót (resDeadline)
+  const canReserve = now < resDeadline && !session.is_closed;
   const canSelfCancel = now < resDeadline;
   const canCheckIn = now >= checkinOpen && now <= checkinClose;
   const canCheckOut = now >= checkoutOpen && now <= checkoutClose;
@@ -105,7 +106,8 @@ async function getSessionDetails(sessionId, userId = null) {
 /**
  * Đăng ký giữ chỗ (Reservation) với PostgreSQL Row-Level Lock chống race condition
  */
-async function reserveSession(sessionId, userId) {
+async function reserveSession(sessionId, userId, options = {}) {
+  const { invitationId = null } = options || {};
   const client = await db.connect();
   try {
     await client.query('BEGIN');
@@ -140,13 +142,9 @@ async function reserveSession(sessionId, userId) {
     }
 
     const now = new Date();
-    const resOpen = session.reservation_open_at ? new Date(session.reservation_open_at) : new Date(session.date_time.getTime() - 3 * 86400000);
     const resDeadline = session.reservation_deadline ? new Date(session.reservation_deadline) : new Date(session.date_time.getTime() - 2 * 3600000);
 
-    if (now < resOpen) {
-      throw new Error(`Cổng đăng ký chưa mở. Buổi tập sẽ mở đăng ký từ ${resOpen.toLocaleString('vi-VN')}.`);
-    }
-
+    // Không giới hạn thời gian đăng ký sớm — chỉ kiểm tra hạn chót đăng ký cuối cùng
     if (now >= resDeadline) {
       throw new Error(`Hạn chót đăng ký (${resDeadline.toLocaleString('vi-VN')}) đã qua.`);
     }
@@ -214,13 +212,28 @@ async function reserveSession(sessionId, userId) {
       }
     }
 
-    // 4. Ghi nhận reservation với status = 'RESERVED'
+    // 3.2. Nếu người dùng đăng ký thông qua một lời mời hợp lệ, xác thực lời mời đó để ghi nhận nguồn chuyển đổi
+    let validInvitationId = null;
+    if (invitationId) {
+      const invCheckRes = await client.query(
+        `SELECT id FROM session_invitations
+         WHERE id = $1::uuid AND session_id = $2::uuid AND invitee_id = $3::uuid`,
+        [invitationId, sessionId, userId]
+      );
+      if (invCheckRes.rows.length > 0) {
+        validInvitationId = invCheckRes.rows[0].id;
+      }
+    }
+    const regSource = validInvitationId ? 'invitation' : 'direct';
+
+    // 4. Ghi nhận reservation với status = 'RESERVED' kèm nguồn đăng ký
     const upsertRes = await client.query(
       `INSERT INTO attendances (
         session_id, user_id, status, reserved_at, updated_at,
-        cancellation_reason, is_late_cancellation, cancellation_request_pending
+        cancellation_reason, is_late_cancellation, cancellation_request_pending,
+        registration_source, invited_by_invitation_id
       )
-      VALUES ($1::uuid, $2::uuid, 'RESERVED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL, FALSE, FALSE)
+      VALUES ($1::uuid, $2::uuid, 'RESERVED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL, FALSE, FALSE, $3, $4::uuid)
       ON CONFLICT (session_id, user_id)
       DO UPDATE SET
         status = 'RESERVED',
@@ -229,10 +242,25 @@ async function reserveSession(sessionId, userId) {
         cancellation_reason = NULL,
         is_late_cancellation = FALSE,
         cancellation_request_pending = FALSE,
+        registration_source = $3,
+        invited_by_invitation_id = $4::uuid,
         updated_at = CURRENT_TIMESTAMP
       RETURNING *;`,
-      [sessionId, userId]
+      [sessionId, userId, regSource, validInvitationId]
     );
+
+    // Nếu đăng ký từ lời mời cụ thể -> cập nhật duy nhất lời mời đó sang ACCEPTED (không ghi đè các lời mời từ người khác)
+    if (validInvitationId) {
+      await client.query(
+        `UPDATE session_invitations
+         SET status = 'ACCEPTED',
+             viewed_at = COALESCE(viewed_at, CURRENT_TIMESTAMP),
+             responded_at = CURRENT_TIMESTAMP,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1::uuid AND invitee_id = $2::uuid`,
+        [validInvitationId, userId]
+      );
+    }
 
     // Nếu user đang trong waitlist, cập nhật waitlist thành CLAIMED hoặc CANCELLED
     await client.query(

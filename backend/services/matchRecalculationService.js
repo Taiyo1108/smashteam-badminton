@@ -4,7 +4,8 @@ const { calculateElo } = require('../utils/elo');
 /**
  * Helper lấy ELO khởi điểm mặc định theo cấp độ kỹ năng (badminton_level)
  */
-function getPlayerInitialElo(level) {
+function getPlayerInitialElo(level, role = 'member') {
+  if (role === 'guest') return 950;
   if (level === 'Mới chơi') return 900;
   if (level === 'Khá/Giỏi') return 1150;
   return 1000;
@@ -25,7 +26,7 @@ function getPlayerInitialElo(level) {
  */
 async function resolvePlayerBaselineBeforeMatch(client, playerId, isDoubles, targetMatch) {
   const userRes = await client.query(
-    `SELECT id, full_name, badminton_level, elo_singles, elo_doubles, 
+    `SELECT id, full_name, role, badminton_level, elo_singles, elo_doubles, 
             peak_elo_singles, peak_elo_doubles,
             matches_singles, matches_doubles,
             win_singles, loss_singles, win_doubles, loss_doubles,
@@ -37,7 +38,7 @@ async function resolvePlayerBaselineBeforeMatch(client, playerId, isDoubles, tar
     throw new Error(`Tuyển thủ với ID ${playerId} không tồn tại.`);
   }
   const user = userRes.rows[0];
-  const initialElo = getPlayerInitialElo(user.badminton_level);
+  const initialElo = getPlayerInitialElo(user.badminton_level, user.role);
 
   // Lấy các trận đấu trước Match X theo thứ tự thời gian
   const priorMatchesRes = await client.query(
@@ -54,7 +55,17 @@ async function resolvePlayerBaselineBeforeMatch(client, playerId, isDoubles, tar
     [playerId, isDoubles, targetMatch.created_at, targetMatch.id]
   );
 
-  const priorMatches = priorMatchesRes.rows;
+    const priorMatches = priorMatchesRes.rows;
+
+  // Lấy các trận trước đó đã sử dụng Khiên Hộ Mệnh (shield_usages)
+  const priorShieldRes = await client.query(
+    `SELECT match_id, elo_restored FROM shield_usages WHERE user_id = $1::uuid;`,
+    [playerId]
+  );
+  const priorShieldMap = {};
+  priorShieldRes.rows.forEach(s => {
+    priorShieldMap[s.match_id] = Number(s.elo_restored) || 0;
+  });
 
   let currentElo = initialElo;
   let matchesCount = 0;
@@ -71,16 +82,20 @@ async function resolvePlayerBaselineBeforeMatch(client, playerId, isDoubles, tar
       ? (m.winner_id === m.player1_id || m.winner_id === m.player1_partner_id)
       : (m.winner_id === m.player2_id || m.winner_id === m.player2_partner_id);
 
+    const shieldRestored = priorShieldMap[m.id] || 0;
+
     if (won) {
       winsCount++;
       currentStreak = currentStreak >= 0 ? currentStreak + 1 : 1;
     } else {
       lossesCount++;
-      currentStreak = currentStreak <= 0 ? currentStreak - 1 : -1;
+      if (!shieldRestored) {
+        currentStreak = currentStreak <= 0 ? currentStreak - 1 : -1;
+      }
     }
     if (currentStreak > 0) maxStreak = Math.max(maxStreak, currentStreak);
 
-    // Lấy elo_after của player trong trận này
+    // Lấy elo_after của player trong trận này (+ cộng lại phần ELO đã được Khiên Hộ Mệnh hồi phục nếu có)
     let playerEloAfter = currentElo;
     if (m.player1_id === playerId) playerEloAfter = m.p1_elo_after;
     else if (m.player2_id === playerId) playerEloAfter = m.p2_elo_after;
@@ -90,7 +105,7 @@ async function resolvePlayerBaselineBeforeMatch(client, playerId, isDoubles, tar
       playerEloAfter = m.p2_partner_elo_after !== null ? m.p2_partner_elo_after : (m.p2_partner_elo_before + (m.p2_elo_after - m.p2_elo_before));
     }
 
-    currentElo = playerEloAfter;
+    currentElo = Number(playerEloAfter) + shieldRestored;
     peakElo = Math.max(peakElo, currentElo);
   }
 
@@ -211,6 +226,17 @@ async function simulateRecalculation(client, { matchId, newMatchData = null, isV
     matchItemLedgerMap[r.match_id][r.player_id] = true;
   });
 
+  // Thu thập các trận có dùng Khiên Hộ Mệnh (shield_usages) trong chuỗi timeline
+  const timelineShieldsRes = matchIds.length > 0 ? await client.query(
+    `SELECT match_id, user_id, elo_restored FROM shield_usages WHERE match_id = ANY($1::uuid[])`,
+    [matchIds]
+  ) : { rows: [] };
+  const timelineShieldMap = {};
+  timelineShieldsRes.rows.forEach(r => {
+    if (!timelineShieldMap[r.match_id]) timelineShieldMap[r.match_id] = {};
+    timelineShieldMap[r.match_id][r.user_id] = Number(r.elo_restored) || 0;
+  });
+
   // 4. Mô phỏng tuần tự theo thứ tự thời gian nghiêm ngặt
   for (const m of timelineMatches) {
     const isCurrentTarget = (m.id === targetMatch.id);
@@ -321,24 +347,30 @@ async function simulateRecalculation(client, { matchId, newMatchData = null, isV
     }
 
     // Tiến hành cập nhật in-memory playerStates cho các tuyển thủ tham gia
-    const advancePlayer = (p, newElo, won) => {
-      p.elo = newElo;
+    const matchShields = timelineShieldMap[m.id] || {};
+    const advancePlayer = (p, pId, eloBefore, newElo, won) => {
+      const hasShield = !won && !!matchShields[pId];
+      // Nếu trận thua đã dùng Khiên Hộ Mệnh: hoàn lại điểm ELO bị trừ và giữ nguyên chuỗi
+      const finalElo = hasShield ? eloBefore : newElo;
+      p.elo = finalElo;
       p.matches += 1;
       if (won) {
         p.wins += 1;
         p.streak = p.streak >= 0 ? p.streak + 1 : 1;
       } else {
         p.losses += 1;
-        p.streak = p.streak <= 0 ? p.streak - 1 : -1;
+        if (!hasShield) {
+          p.streak = p.streak <= 0 ? p.streak - 1 : -1;
+        }
       }
       if (p.streak > 0) p.maxStreak = Math.max(p.maxStreak, p.streak);
-      p.peakElo = Math.max(p.peakElo, newElo);
+      p.peakElo = Math.max(p.peakElo, finalElo);
     };
 
-    advancePlayer(p1, eloResult.elo1New, team1Won);
-    advancePlayer(p2, eloResult.elo2New, team2Won);
-    if (isDoubles && p1p) advancePlayer(p1p, eloResult.elo1_partnerNew, team1Won);
-    if (isDoubles && p2p) advancePlayer(p2p, eloResult.elo2_partnerNew, team2Won);
+    advancePlayer(p1, p1_id, elo1_before, eloResult.elo1New, team1Won);
+    advancePlayer(p2, p2_id, elo2_before, eloResult.elo2New, team2Won);
+    if (isDoubles && p1p) advancePlayer(p1p, p1p_id, elo1p_before, eloResult.elo1_partnerNew, team1Won);
+    if (isDoubles && p2p) advancePlayer(p2p, p2p_id, elo2p_before, eloResult.elo2_partnerNew, team2Won);
   }
 
   // 5. Tính toán biến động chỉ số người chơi (Player Impacts)
@@ -592,7 +624,9 @@ async function applyRecalculation({
                loss_doubles = $5,
                win_rate_doubles = $6,
                streak_doubles = $7,
-               max_streak_doubles = $8
+               max_streak_doubles = $8,
+               rating_points = $1,
+               matches_played = COALESCE(matches_singles, 0) + $3
            WHERE id = $9::uuid;`,
           [
             state.elo,
@@ -616,7 +650,9 @@ async function applyRecalculation({
                loss_singles = $5,
                win_rate_singles = $6,
                streak_singles = $7,
-               max_streak_singles = $8
+               max_streak_singles = $8,
+               rating_points = $1,
+               matches_played = $3 + COALESCE(matches_doubles, 0)
            WHERE id = $9::uuid;`,
           [
             state.elo,

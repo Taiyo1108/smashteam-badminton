@@ -6,11 +6,13 @@ import { useRouter } from "next/navigation";
 import {
   Calendar, Clock, MapPin, Users, Check, X, AlertCircle,
   Loader2, QrCode, ArrowRight, ShieldCheck, Hourglass, CheckCircle2,
-  AlertTriangle, Send, LogOut, Mail
+  AlertTriangle, Send, LogOut, Mail, UserPlus, Sparkles
 } from "lucide-react";
 import { API_URL } from "@/app/config";
 import { formatVietnamDate } from "@/app/utils/date";
 import { getAuthToken } from "@/app/utils/auth";
+import InviteFriendsModal from "@/app/components/invitations/InviteFriendsModal";
+import SentInvitationsPanel from "@/app/components/invitations/SentInvitationsPanel";
 
 interface SessionReservationWidgetProps {
   session: {
@@ -94,6 +96,11 @@ export default function SessionReservationWidget({
   // Waitlist Email Modal (Nhắc nhở cập nhật email nếu tài khoản chưa có email)
   const [isWaitlistEmailModalOpen, setIsWaitlistEmailModalOpen] = useState(false);
   const [waitlistEmailInput, setWaitlistEmailInput] = useState("");
+
+  // Rủ đồng đội (Invite Friends) states
+  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
+  const [autoOpenedInvite, setAutoOpenedInvite] = useState(false);
+  const [inviteRefreshTick, setInviteRefreshTick] = useState(0);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -199,20 +206,33 @@ export default function SessionReservationWidget({
   const executeReserve = async () => {
     setLoadingAction("reserve");
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("admin_token") || localStorage.getItem("token");
+      let acceptedInviteId: string | null = null;
+      try {
+        acceptedInviteId = sessionStorage.getItem(`smashteam_accepted_invite_${session.id}`);
+      } catch {}
+
       const res = await fetch(`${API_URL}/api/sessions/${session.id}/reserve`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`
-        }
+        },
+        body: JSON.stringify(
+          acceptedInviteId ? { invitation_id: acceptedInviteId } : {}
+        )
       });
       const data = await res.json();
       if (res.ok) {
-        showToast("Đã đăng ký giữ chỗ thành công! Hẹn gặp bạn ở sân.");
+        try {
+          sessionStorage.removeItem(`smashteam_accepted_invite_${session.id}`);
+        } catch {}
+        showToast("Đã đăng ký buổi đánh thành công! Hẹn gặp bạn ở sân.");
+        setAutoOpenedInvite(true);
+        setIsInviteModalOpen(true);
         if (onActionSuccess) onActionSuccess();
       } else {
-        showToast(data.error || "Không thể giữ chỗ.", "error");
+        showToast(data.error || "Không thể đăng ký buổi đánh.", "error");
       }
     } catch (e) {
       showToast("Lỗi kết nối máy chủ.", "error");
@@ -335,7 +355,9 @@ export default function SessionReservationWidget({
           } catch {}
         }
         setIsWaitlistEmailModalOpen(false);
-        showToast(data.message || `Bạn đã vào hàng chờ ở vị trí #${data.waitlist?.position || 1}!`);
+        showToast(data.message || `Bạn đã đăng ký hàng chờ ở vị trí #${data.waitlist?.position || 1}!`);
+        setAutoOpenedInvite(true);
+        setIsInviteModalOpen(true);
         if (onActionSuccess) onActionSuccess();
       } else {
         showToast(data.error || "Không thể tham gia hàng chờ.", "error");
@@ -398,7 +420,9 @@ export default function SessionReservationWidget({
       });
       const data = await res.json();
       if (res.ok) {
-        showToast("Chúc mừng! Bạn đã nhận slot thành công. Đã được ghi nhận Giữ chỗ!");
+        showToast("Chúc mừng! Bạn đã nhận slot thành công. Đã ghi nhận đăng ký buổi đánh!");
+        setAutoOpenedInvite(true);
+        setIsInviteModalOpen(true);
         if (onActionSuccess) onActionSuccess();
       } else {
         showToast(data.error || "Không thể nhận slot (có thể đã hết thời gian).", "error");
@@ -607,7 +631,7 @@ export default function SessionReservationWidget({
         {!isLoggedIn ? (
           <Link href={`/login?redirect=${encodeURIComponent(typeof window !== "undefined" ? window.location.pathname : "/")}`} className="w-full sm:w-auto">
             <button className="w-full sm:w-auto px-6 py-2.5 rounded-xl font-black text-xs bg-primary hover:bg-primary-hover text-white shadow-lg shadow-primary/30 transition-all cursor-pointer flex items-center justify-center gap-2">
-              Đăng nhập để Giữ chỗ
+              Đăng nhập để Đăng ký buổi đánh
             </button>
           </Link>
         ) : isCheckedIn ? (
@@ -702,10 +726,39 @@ export default function SessionReservationWidget({
                 Mở QR Quét Điểm Danh Sân
               </button>
             </Link>
+
+            {/* Nút Rủ bạn bè tham gia khi đã đăng ký và chưa hết hạn */}
+            {!isDeadlinePassed && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoOpenedInvite(false);
+                  setIsInviteModalOpen(true);
+                }}
+                className="flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-primary to-fuchsia-600 hover:from-primary-hover hover:to-fuchsia-500 text-white shadow-md shadow-primary/30 flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Rủ bạn bè tham gia
+              </button>
+            )}
           </>
-        ) : !isWaitlistWaiting && !isWaitlistOffered ? (
+        ) : isWaitlistWaiting || isWaitlistOffered ? (
+          !isDeadlinePassed ? (
+            <button
+              type="button"
+              onClick={() => {
+                setAutoOpenedInvite(false);
+                setIsInviteModalOpen(true);
+              }}
+              className="px-4 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-primary to-fuchsia-600 hover:from-primary-hover hover:to-fuchsia-500 text-white shadow-md shadow-primary/30 flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              Rủ bạn bè tham gia
+            </button>
+          ) : null
+        ) : (
           <>
-            {/* If slots available -> Reserve Button */}
+            {/* If slots available -> Đăng ký buổi đánh Button */}
             {availableSlots > 0 ? (
               <button
                 onClick={handleReserve}
@@ -716,7 +769,7 @@ export default function SessionReservationWidget({
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <>
-                    <Calendar className="w-4 h-4" /> Giữ chỗ ngay ({availableSlots} slot)
+                    <Calendar className="w-4 h-4" /> Đăng ký buổi đánh ({availableSlots} slot)
                   </>
                 )}
               </button>
@@ -731,14 +784,31 @@ export default function SessionReservationWidget({
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <>
-                    <Hourglass className="w-4 h-4" /> Tham gia Hàng chờ Waitlist
+                    <Hourglass className="w-4 h-4" /> Đăng ký Hàng chờ Waitlist
                   </>
                 )}
               </button>
             )}
           </>
-        ) : null}
+        )}
       </div>
+
+      {/* THEO DÕI LỜI MỜI ĐÃ GỬI ("LỜI MỜI CỦA BẠN" - PRIVACY FIRST) */}
+      {isLoggedIn && (
+        <SentInvitationsPanel
+          sessionId={session.id}
+          refreshTrigger={inviteRefreshTick}
+          canInviteMore={
+            (isReserved || isCheckedIn || isWaitlistWaiting || isWaitlistOffered) &&
+            !isDeadlinePassed
+          }
+          onOpenInviteModal={() => {
+            setAutoOpenedInvite(false);
+            setIsInviteModalOpen(true);
+          }}
+          variant="dark"
+        />
+      )}
 
       {/* Feedback Toast */}
       {toastMessage && (
@@ -1081,6 +1151,23 @@ export default function SessionReservationWidget({
             </form>
           </div>
         </div>
+      )}
+
+      {/* MODAL RỦ BẠN BÈ THAM GIA (MẶC ĐỊNH POP UP SAU ĐĂNG KÝ / HÀNG CHỜ + NÚT BỎ QUA) */}
+      {isLoggedIn && (
+        <InviteFriendsModal
+          isOpen={isInviteModalOpen}
+          onClose={() => {
+            setIsInviteModalOpen(false);
+            setAutoOpenedInvite(false);
+          }}
+          session={session}
+          autoOpenedAfterRegister={autoOpenedInvite}
+          onSentSuccess={(sentCount) => {
+            setInviteRefreshTick((t) => t + 1);
+            showToast(`Đã gửi lời mời thành công tới ${sentCount} đồng đội!`);
+          }}
+        />
       )}
 
 </div>
