@@ -10,7 +10,8 @@ import { API_URL } from "@/app/config";
 export type RankTierName = "Rookie" | "Challenger" | "Elite" | "Master";
 
 export interface PlayerRankData {
-  id: string | number;
+  id?: string | number;
+  rank?: number;
   full_name: string;
   avatar_url?: string | null;
   badminton_level?: string;
@@ -71,7 +72,7 @@ export default function Leaderboard() {
           const mapped: PlayerRankData[] = data.map((item, index) => {
             const elo = Number(item.elo_score) || 1000;
             return {
-              id: item.id,
+              rank: Number(item.rank ?? index + 1),
               full_name: item.full_name || "Vận Động Viên",
               avatar_url: item.avatar_url,
               badminton_level: item.badminton_level || "Trung bình",
@@ -332,7 +333,7 @@ export default function Leaderboard() {
             <tbody className="divide-y divide-slate-100">
               {filteredPlayers.map((player, idx) => (
                 <tr 
-                  key={player.id} 
+                  key={player.rank ?? player.id ?? `${player.full_name}-${idx}`} 
                   className="hover:bg-purple-50/40 transition-colors group"
                 >
                   <td className="py-3.5 px-4 text-center font-black text-slate-700">

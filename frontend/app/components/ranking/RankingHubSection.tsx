@@ -27,15 +27,6 @@ export default function RankingHubSection() {
         ? (localStorage.getItem('admin_token') || localStorage.getItem('token'))
         : null;
 
-      const storedUser = typeof window !== 'undefined' ? localStorage.getItem('user') : null;
-      let userId = null;
-      if (storedUser) {
-        try {
-          const parsed = JSON.parse(storedUser);
-          userId = parsed.id || null;
-        } catch (e) {}
-      }
-
       const headers: Record<string, string> = {};
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
@@ -44,7 +35,6 @@ export default function RankingHubSection() {
       const urlParams = new URLSearchParams({
         mode,
         filter,
-        ...(userId ? { userId } : {}),
         t: String(Date.now())
       });
 
@@ -73,7 +63,7 @@ export default function RankingHubSection() {
   // Handler when user clicks on a spotlight user
   const handleSelectSpotlightUser = (user: RankedUser) => {
     if (!hubData) return;
-    const found = hubData.rankings.find(p => p.user.id === user.id);
+    const found = hubData.rankings.find(p => p.user.player_code === user.player_code);
     if (found) {
       setSelectedPlayer(found);
     }

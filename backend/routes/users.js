@@ -1,17 +1,27 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
-const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { authenticateToken, isAdmin, invalidateAuthUserCache } = require('../middleware/auth');
+const { publicFormRateLimiter } = require('../middleware/rateLimiter');
 const { sendWelcomeEmail } = require('../utils/emailService');
 const { getRankName } = require('../utils/elo');
 
-// POST /api/users/register - Đăng ký candidate mới
-router.post('/register', async (req, res) => {
+// POST /api/users/register - Đăng ký candidate mới (Chống spam bot + Validate độ dài)
+router.post('/register', publicFormRateLimiter, async (req, res) => {
   try {
     const { full_name, phone_zalo, email, academic_info, badminton_level, soft_skills, casting_slot_id, gender, extra_answers } = req.body;
     
     if (!full_name || !phone_zalo || !academic_info || !badminton_level) {
       return res.status(400).json({ error: 'Vui lòng điền đầy đủ các thông tin bắt buộc.' });
+    }
+
+    if (
+      String(full_name).length > 80 ||
+      String(phone_zalo).length > 20 ||
+      (email && String(email).length > 120) ||
+      String(academic_info).length > 150
+    ) {
+      return res.status(400).json({ error: 'Thông tin nhập vào vượt quá độ dài cho phép.' });
     }
 
     // Kiểm tra trùng lặp số điện thoại (Unique Phone Check)
@@ -88,7 +98,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-// GET /api/users/leaderboard - Lấy danh sách Leaderboard
+// GET /api/users/leaderboard - Lấy danh sách Leaderboard (Ẩn hoàn toàn UUID người dùng)
 router.get('/leaderboard', async (req, res) => {
   try {
     const type = req.query.type || 'singles';
@@ -99,7 +109,7 @@ router.get('/leaderboard', async (req, res) => {
     const win_rate_col = isDoubles ? 'win_rate_doubles' : 'win_rate_singles';
 
     const result = await db.query(
-      `SELECT id, full_name, badminton_level, 
+      `SELECT full_name, badminton_level, 
               ${elo_col} as elo_score, 
               ${matches_col} as total_matches, 
               ${win_rate_col} as win_rate 
@@ -107,12 +117,19 @@ router.get('/leaderboard', async (req, res) => {
        WHERE role IN ('member', 'admin', 'guest') 
          AND full_name != 'Super Admin' 
          AND (phone_zalo IS NULL OR phone_zalo != '0999999999')
+         AND COALESCE(is_blocked, FALSE) = FALSE
+         AND deleted_at IS NULL
          AND (role != 'guest' OR COALESCE(${matches_col}, 0) >= 3)
        ORDER BY ${elo_col} DESC`
     );
     
-    const rankedPlayers = result.rows.map(player => ({
-      ...player,
+    const rankedPlayers = result.rows.map((player, index) => ({
+      rank: index + 1,
+      full_name: player.full_name,
+      badminton_level: player.badminton_level,
+      elo_score: player.elo_score,
+      total_matches: player.total_matches,
+      win_rate: player.win_rate,
       rank_name: getRankName(player.elo_score)
     }));
 
@@ -403,6 +420,7 @@ router.put('/:id/approve', authenticateToken, isAdmin, async (req, res) => {
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Không tìm thấy ứng viên.' });
     }
+    invalidateAuthUserCache(id);
 
     // 5. Gửi email chào mừng chạy ngầm (non-blocking) để tránh chậm API
     if (email) {
@@ -460,6 +478,7 @@ router.delete('/:id', authenticateToken, isAdmin, async (req, res) => {
       adminId: req.user.id,
       reason
     });
+    invalidateAuthUserCache(id);
 
     res.json({ success: true, ...result });
   } catch (error) {

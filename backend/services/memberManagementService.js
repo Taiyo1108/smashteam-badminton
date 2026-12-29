@@ -1232,14 +1232,20 @@ async function updateMemberPersonalInfo({ userId, adminId, data, updates, reason
     if (fields.length > 0) {
       params.push(userId);
       const updateRes = await client.query(
-        `UPDATE users SET ${fields.join(', ')} WHERE id = $${pIdx}::uuid RETURNING *`,
+        `UPDATE users
+         SET ${fields.join(', ')}
+         WHERE id = $${pIdx}::uuid
+         RETURNING id, full_name, nickname, phone_zalo, email, academic_info, gender,
+                   badminton_level, hand_preference, play_style, avatar_url, soft_skills,
+                   tags, role, status, is_blocked, created_at`,
         params
       );
       updatedRow = updateRes.rows[0];
     }
 
     await client.query('COMMIT');
-    return updatedRow;
+    const { sanitizeUserResponse } = require('../utils/security');
+    return sanitizeUserResponse(updatedRow);
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;

@@ -1,39 +1,21 @@
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
 const db = require('../db');
-const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { authenticateToken, optionalAuth, isAdmin } = require('../middleware/auth');
 const { getRankingHubData } = require('../services/rankingHubService');
 const { takeWeeklyRankingSnapshot } = require('../services/rankingSnapshotJob');
 
 /**
- * Middleware: Optional Authentication
- * Extracts user if valid JWT is present, but doesn't block unauthenticated guests.
- */
-function optionalAuth(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (token) {
-    try {
-      const verified = jwt.verify(token, process.env.JWT_SECRET);
-      req.user = verified;
-    } catch (err) {
-      // Continue without user
-    }
-  }
-  next();
-}
-
-/**
  * GET /api/ranking/hub
  * Comprehensive Ranking Hub data (Read-only, strictly never creates snapshots)
- * Query: ?mode=singles|doubles&filter=all|official|provisional&userId=optional
+ * Query: ?mode=singles|doubles&filter=all|official|provisional
+ * Security: Chỉ xác định myPosition từ JWT đã xác thực (req.user?.id), chặn IDOR qua query.userId
  */
 router.get('/hub', optionalAuth, async (req, res) => {
   try {
     const mode = req.query.mode || 'doubles';
     const filter = req.query.filter || 'official';
-    const currentUserId = req.user?.id || req.query.userId || null;
+    const currentUserId = req.user?.id || null;
 
     const hubData = await getRankingHubData({
       mode,

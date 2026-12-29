@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
-const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { authenticateToken, isAdmin, invalidateAuthUserCache } = require('../middleware/auth');
 const { toVietnamIso } = require('../utils/date');
 const {
   getSessionDetails,
@@ -78,6 +78,7 @@ async function handleStatusBlock(req, res) {
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Không tìm thấy người dùng.' });
     }
+    invalidateAuthUserCache(id);
 
     res.json({ success: true, user: result.rows[0] });
   } catch (error) {
@@ -138,6 +139,7 @@ router.put('/users/:id/role', async (req, res) => {
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Không tìm thấy người dùng.' });
     }
+    invalidateAuthUserCache(id);
 
     res.json({ success: true, user: result.rows[0] });
   } catch (error) {
@@ -1612,7 +1614,7 @@ router.post('/members/:id/reset-password', async (req, res) => {
       }
       const crypto = require('crypto');
       const resetToken = crypto.randomBytes(32).toString('hex');
-      const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+      const otpCode = crypto.randomInt(100000, 1000000).toString();
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
 
       await db.query(
@@ -1639,15 +1641,16 @@ router.post('/members/:id/reset-password', async (req, res) => {
       });
     } else {
       // Direct set password
+      const crypto = require('crypto');
       const bcrypt = require('bcrypt');
       let newPass = custom_password;
       if (!newPass || newPass.trim().length === 0) {
-        const randNum = Math.floor(1000 + Math.random() * 9000);
+        const randNum = crypto.randomInt(100000, 1000000);
         newPass = `Smash@${randNum}`;
       } else {
         newPass = newPass.trim();
-        if (newPass.length < 6) {
-          return res.status(400).json({ error: 'Mật khẩu phải có tối thiểu 6 ký tự.' });
+        if (newPass.length < 6 || newPass.length > 128) {
+          return res.status(400).json({ error: 'Mật khẩu phải có độ dài từ 6 đến 128 ký tự.' });
         }
       }
 
@@ -1660,6 +1663,7 @@ router.post('/members/:id/reset-password', async (req, res) => {
         await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, user.id]);
         await client.query('UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND used_at IS NULL', [user.id]);
         await client.query('COMMIT');
+        invalidateAuthUserCache(user.id);
       } catch (txErr) {
         await client.query('ROLLBACK').catch(() => {});
         throw txErr;

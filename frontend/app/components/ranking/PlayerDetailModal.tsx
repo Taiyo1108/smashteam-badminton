@@ -24,7 +24,7 @@ export default function PlayerDetailModal({
 
   if (!isOpen || !player) return null;
 
-  const isMe = myPlayer && myPlayer.user.id === player.user.id;
+  const isMe = myPlayer && myPlayer.user.player_code === player.user.player_code;
   const eloDiffWithMe = myPlayer ? player.elo - myPlayer.elo : null;
 
   return (
@@ -104,7 +104,7 @@ export default function PlayerDetailModal({
             {/* Player sub-info (Without badminton_level) */}
             <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-xs text-purple-200/80">
               <span>{player.user.academic_info || "SmashTeam Member"}</span>
-              <span className="font-mono text-[11px] text-purple-300/70">ID: {player.user.id.slice(0, 8)}</span>
+              <span className="font-mono text-[11px] text-purple-300/70">Mã VĐV: {player.user.player_code}</span>
             </div>
           </div>
 

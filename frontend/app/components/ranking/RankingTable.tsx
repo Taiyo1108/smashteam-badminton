@@ -109,7 +109,7 @@ export default function RankingTable({
         {filteredRankings.map((p) => {
           return (
             <div
-              key={p.user.id}
+              key={p.user.player_code}
               onClick={() => onSelectPlayer(p)}
               className="flex items-center justify-between p-3 sm:p-4 rounded-2xl hover:bg-purple-50/50 border border-slate-100 hover:border-purple-200 transition-all cursor-pointer group"
             >
@@ -177,7 +177,7 @@ export default function RankingTable({
                   </div>
 
                   {/* Gap Copy Tag: Only shown for oneself */}
-                  {myPosition && myPosition.user.id === p.user.id && (
+                  {myPosition && myPosition.user.player_code === p.user.player_code && (
                     <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-500">
                       <Target className="w-3 h-3 text-primary/70 shrink-0" />
                       <span className="font-bold text-slate-600 truncate">{p.gapCopy}</span>

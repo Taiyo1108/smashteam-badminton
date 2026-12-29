@@ -1,5 +1,5 @@
 export interface RankedUser {
-  id: string;
+  player_code: string;
   full_name: string;
   nickname: string | null;
   avatar_url: string | null;
@@ -46,7 +46,7 @@ export interface RankedPlayer {
     fullStatusCopy?: string;
   } | null;
   targetPlayer: {
-    id: string;
+    player_code: string;
     name: string;
     rank: number | null;
     elo: number;

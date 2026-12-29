@@ -1,10 +1,16 @@
 const express = require('express');
 const router = express.Router();
+const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const db = require('../db');
-const { authenticateToken } = require('../middleware/auth');
-const { onboardingRateLimiter } = require('../middleware/rateLimiter');
+const { authenticateToken, invalidateAuthUserCache } = require('../middleware/auth');
+const {
+  loginRateLimiter,
+  strictOtpPinRateLimiter,
+  onboardingRateLimiter,
+} = require('../middleware/rateLimiter');
+const { safeTimingCompare } = require('../utils/security');
 const { validateOnboarding } = require('../validators/onboardingValidator');
 const { OAuth2Client } = require('google-auth-library');
 const { checkBlacklist } = require('../services/guestDisciplineService');
@@ -14,12 +20,16 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '924372495544-vtcoadl8g
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 // POST /api/auth/login - Đăng nhập hệ thống (hỗ trợ Admin, Member và Guest qua SĐT hoặc Email)
-router.post('/login', async (req, res) => {
+router.post('/login', loginRateLimiter, async (req, res) => {
   try {
     const { phone_zalo, password } = req.body;
     
     if (!phone_zalo || !password) {
       return res.status(400).json({ error: 'Vui lòng điền đầy đủ số điện thoại hoặc email và mật khẩu.' });
+    }
+
+    if (String(phone_zalo).length > 150 || String(password).length > 128) {
+      return res.status(401).json({ error: 'Tài khoản hoặc mật khẩu không chính xác.' });
     }
 
     const cleanIdentifier = String(phone_zalo).trim();
@@ -121,8 +131,8 @@ router.post('/register-guest', onboardingRateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Số điện thoại không hợp lệ (phải gồm 10 chữ số chuẩn Việt Nam, đầu số 03, 05, 07, 08, 09).' });
     }
 
-    if (password.length < 6) {
-      return res.status(400).json({ error: 'Mật khẩu phải có độ dài tối thiểu là 6 ký tự.' });
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'Mật khẩu phải có độ dài từ 6 đến 128 ký tự.' });
     }
 
     if (password !== confirm_password) {
@@ -201,7 +211,7 @@ router.post('/register-guest', onboardingRateLimiter, async (req, res) => {
 });
 
 // POST /api/auth/google - Đăng nhập / Đăng ký chuẩn mật với Google OAuth 2.0 (Xác thực chữ ký số Google ID Token)
-router.post('/google', async (req, res) => {
+router.post('/google', loginRateLimiter, async (req, res) => {
   try {
     const { credential } = req.body;
 
@@ -382,6 +392,13 @@ router.post('/onboarding', authenticateToken, async (req, res) => {
       const { link_password } = req.body;
       let passwordVerified = false;
       if (!canAutoLinkWithoutPassword && link_password && existingAccount.password_hash) {
+        if (String(link_password).length > 128) {
+          return res.status(400).json({
+            error: 'Mật khẩu tài khoản liên kết không chính xác. Vui lòng kiểm tra lại.',
+            code: 'INVALID_LINK_PASSWORD',
+            phone: finalPhone
+          });
+        }
         passwordVerified = await bcrypt.compare(String(link_password), existingAccount.password_hash);
         if (!passwordVerified) {
           return res.status(400).json({
@@ -416,6 +433,8 @@ router.post('/onboarding', authenticateToken, async (req, res) => {
           );
 
           await client.query('COMMIT');
+          invalidateAuthUserCache(userId);
+          invalidateAuthUserCache(existingAccount.id);
 
           const mergedUser = updateRes.rows[0];
           const freshToken = jwt.sign(
@@ -496,6 +515,7 @@ router.post('/onboarding', authenticateToken, async (req, res) => {
     }
 
     const updatedUser = updateRes.rows[0];
+    invalidateAuthUserCache(updatedUser.id);
 
     // 5. Cấp lại token JWT mới mang cờ is_profile_completed: true
     const freshToken = jwt.sign(
@@ -532,7 +552,7 @@ router.post('/onboarding', authenticateToken, async (req, res) => {
 });
 
 // POST /api/auth/claim-account/verify - Xác minh tài khoản thành viên cũ trước khi kích hoạt
-router.post('/claim-account/verify', async (req, res) => {
+router.post('/claim-account/verify', strictOtpPinRateLimiter, async (req, res) => {
   try {
     const { phone_zalo, verification_pin } = req.body;
 
@@ -540,9 +560,9 @@ router.post('/claim-account/verify', async (req, res) => {
       return res.status(400).json({ error: 'Vui lòng điền đầy đủ số điện thoại và mã PIN xác thực.' });
     }
 
-    // Verify Club PIN
+    // Verify Club PIN bằng Constant-Time Comparison chống Timing Attack
     const clubPin = process.env.CLUB_VERIFY_PIN || '123456';
-    if (String(verification_pin) !== String(clubPin)) {
+    if (!safeTimingCompare(String(verification_pin), String(clubPin))) {
       return res.status(400).json({ error: 'Mã PIN xác thực câu lạc bộ không chính xác.' });
     }
 
@@ -573,7 +593,7 @@ router.post('/claim-account/verify', async (req, res) => {
 });
 
 // POST /api/auth/claim-account/activate - Thiết lập mật khẩu và kích hoạt tài khoản
-router.post('/claim-account/activate', async (req, res) => {
+router.post('/claim-account/activate', strictOtpPinRateLimiter, async (req, res) => {
   try {
     const { phone_zalo, verification_pin, new_password } = req.body;
 
@@ -581,14 +601,14 @@ router.post('/claim-account/activate', async (req, res) => {
       return res.status(400).json({ error: 'Vui lòng điền đầy đủ các thông tin yêu cầu.' });
     }
 
-    // Password validation (length >= 6)
-    if (new_password.length < 6) {
-      return res.status(400).json({ error: 'Mật khẩu phải có độ dài tối thiểu là 6 ký tự.' });
+    // Password validation (6..128 chars)
+    if (new_password.length < 6 || new_password.length > 128) {
+      return res.status(400).json({ error: 'Mật khẩu phải có độ dài từ 6 đến 128 ký tự.' });
     }
 
-    // Verify Club PIN
+    // Verify Club PIN bằng Constant-Time Comparison
     const clubPin = process.env.CLUB_VERIFY_PIN || '123456';
-    if (String(verification_pin) !== String(clubPin)) {
+    if (!safeTimingCompare(String(verification_pin), String(clubPin))) {
       return res.status(400).json({ error: 'Mã PIN xác thực câu lạc bộ không chính xác.' });
     }
 
@@ -630,7 +650,7 @@ function maskEmail(email) {
 }
 
 // POST /api/auth/forgot-password - Gửi mã OTP hoặc link đặt lại mật khẩu
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', strictOtpPinRateLimiter, async (req, res) => {
   try {
     const { identifier } = req.body;
 
@@ -672,10 +692,9 @@ router.post('/forgot-password', async (req, res) => {
       });
     }
 
-    // Tạo token và OTP
-    const crypto = require('crypto');
+    // Tạo token và OTP chuẩn mật mã học (CSPRNG)
     const resetToken = crypto.randomBytes(32).toString('hex');
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpCode = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 phút
 
     // Vô hiệu hóa các mã reset cũ chưa dùng của user này
@@ -754,12 +773,12 @@ router.get('/reset-password/verify', async (req, res) => {
 });
 
 // POST /api/auth/reset-password - Đặt lại mật khẩu mới
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', strictOtpPinRateLimiter, async (req, res) => {
   try {
     const { token, otp_code, identifier, new_password } = req.body;
 
-    if (!new_password || new_password.length < 6) {
-      return res.status(400).json({ error: 'Mật khẩu mới phải có tối thiểu 6 ký tự.' });
+    if (!new_password || new_password.length < 6 || new_password.length > 128) {
+      return res.status(400).json({ error: 'Mật khẩu mới phải có độ dài từ 6 đến 128 ký tự.' });
     }
 
     let tokenRecord = null;
@@ -795,11 +814,11 @@ router.post('/reset-password', async (req, res) => {
           `SELECT prt.*, u.id as user_id, u.full_name, u.phone_zalo
            FROM password_reset_tokens prt
            JOIN users u ON prt.user_id = u.id
-           WHERE prt.user_id = $1 AND prt.otp_code = $2 AND prt.used_at IS NULL AND prt.expires_at > CURRENT_TIMESTAMP
+           WHERE prt.user_id = $1 AND prt.used_at IS NULL AND prt.expires_at > CURRENT_TIMESTAMP
            ORDER BY prt.created_at DESC LIMIT 1`,
-          [userId, cleanOtp]
+          [userId]
         );
-        if (recordRes.rows.length > 0) {
+        if (recordRes.rows.length > 0 && safeTimingCompare(String(recordRes.rows[0].otp_code || ''), cleanOtp)) {
           tokenRecord = recordRes.rows[0];
         }
       }
@@ -830,6 +849,7 @@ router.post('/reset-password', async (req, res) => {
         [tokenRecord.id]
       );
       await client.query('COMMIT');
+      invalidateAuthUserCache(tokenRecord.user_id);
     } catch (txErr) {
       await client.query('ROLLBACK').catch(() => {});
       throw txErr;

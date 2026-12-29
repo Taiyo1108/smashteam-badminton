@@ -10,13 +10,13 @@ const {
   getMatchAuditLogs
 } = require('../services/matchRecalculationService');
 
-// GET /api/matches - Lấy lịch sử đấu (Đơn & Đôi)
+// GET /api/matches - Lấy lịch sử đấu công khai (Đơn & Đôi — không trả UUID người chơi ra public)
 router.get('/', async (req, res) => {
   try {
     const result = await db.query(
       `SELECT m.id, m.score_p1, m.score_p2, m.elo_exchanged, m.created_at,
               m.p1_elo_before, m.p2_elo_before, m.p1_elo_after, m.p2_elo_after,
-              m.player1_partner_id, m.player2_partner_id,
+              (m.player1_partner_id IS NOT NULL OR m.player2_partner_id IS NOT NULL) as is_doubles,
               u1.full_name as player1_name, u2.full_name as player2_name, w.full_name as winner_name,
               up1.full_name as player1_partner_name, up2.full_name as player2_partner_name
        FROM matches m

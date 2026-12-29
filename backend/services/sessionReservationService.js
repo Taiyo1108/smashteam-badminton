@@ -1,11 +1,13 @@
 const db = require('../db');
 const { addXpToUser, trackActivity } = require('../utils/gamification');
 const { getSessionCapacity, SLOT_OCCUPYING_STATUSES } = require('./sessionCapacityService');
+const { sanitizeSessionForPublic } = require('../utils/security');
 
 /**
  * Lấy thông tin chi tiết buổi tập, số liệu slots, timing và trạng thái của user
+ * Ẩn hoàn toàn qr_secret_token / checkin_code với người dùng không phải Admin
  */
-async function getSessionDetails(sessionId, userId = null) {
+async function getSessionDetails(sessionId, userId = null, options = {}) {
   // Lấy session record
   const sessionRes = await db.query(
     `SELECT s.*, 
@@ -77,7 +79,7 @@ async function getSessionDetails(sessionId, userId = null) {
   const isExpired = now > sessionEnd;
 
   return {
-    session,
+    session: sanitizeSessionForPublic(session, Boolean(options?.isAdmin)),
     capacity,
     availableSlots,
     isFull,
@@ -975,10 +977,18 @@ async function processQrCheckIn({
       );
     }
 
-    // 7. Thưởng XP & Coins cho thành viên
-    const lvlUpRes = await addXpToUser(userId, 25);
-    await client.query('UPDATE users SET smash_coins = smash_coins + 10 WHERE id = $1', [userId]);
-    await trackActivity(userId, 'check_in');
+    // 7. Thưởng XP & Coins cho thành viên (chạy trên đúng transaction client + ghi sổ coin_transactions)
+    const lvlUpRes = await addXpToUser(userId, 25, client);
+    const checkInCoinRes = await client.query('UPDATE users SET smash_coins = smash_coins + 10 WHERE id = $1 RETURNING smash_coins', [userId]);
+    const { recordCoinTransaction } = require('../utils/coinLedger');
+    await recordCoinTransaction(client, {
+      userId,
+      amount: 10,
+      balanceAfter: checkInCoinRes.rows[0]?.smash_coins,
+      source: 'SESSION_CHECKIN',
+      reason: `Điểm danh buổi tập: ${session.title || sessionId}`
+    });
+    await trackActivity(userId, 'check_in', 1, client);
 
     // 8. Tự động loại khỏi hàng chờ (đánh dấu CLAIMED) nếu user đang trong waitlist
     await client.query(

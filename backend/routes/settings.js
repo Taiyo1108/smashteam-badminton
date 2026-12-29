@@ -4,13 +4,35 @@ const db = require('../db');
 const { upload } = require('../utils/cloudinary');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
-// GET /api/settings - Lấy cấu hình website (công khai)
+// Danh sách khóa cấu hình nội bộ chỉ dùng ở Backend / Admin (không trả ra API công khai)
+const PRIVATE_SETTING_KEYS = new Set([
+  'email_welcome_template',
+  'email_reset_template',
+  'email_waitlist_template',
+]);
+
+function isPrivateSettingKey(key) {
+  if (!key || typeof key !== 'string') return true;
+  const lower = key.toLowerCase();
+  if (PRIVATE_SETTING_KEYS.has(lower)) return true;
+  return (
+    lower.startsWith('secret_') ||
+    lower.startsWith('smtp_') ||
+    lower.startsWith('api_key') ||
+    lower.startsWith('internal_') ||
+    lower.startsWith('private_')
+  );
+}
+
+// GET /api/settings - Lấy cấu hình giao diện website (công khai, đã lọc khóa nội bộ)
 router.get('/', async (req, res) => {
   try {
     const result = await db.query('SELECT key, value FROM site_settings');
     const settings = {};
-    result.rows.forEach(row => {
-      settings[row.key] = row.value;
+    result.rows.forEach((row) => {
+      if (!isPrivateSettingKey(row.key)) {
+        settings[row.key] = row.value;
+      }
     });
     res.json(settings);
   } catch (error) {

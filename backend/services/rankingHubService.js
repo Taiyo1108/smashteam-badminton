@@ -7,6 +7,7 @@
 const db = require('../db');
 const { getIsoWeekString } = require('./rankingSnapshotJob');
 const { getTierByElo, getNextTierInfo } = require('./tierService');
+const { toPublicPlayerCode } = require('../utils/security');
 
 // Threshold to transition from Provisional to Established
 const MIN_MATCHES_FOR_ESTABLISHED_RANK = 3;
@@ -134,6 +135,7 @@ async function getRankingHubData({ mode = 'doubles', filter = 'official', curren
     const nextTier = getNextTierInfo(p.elo);
 
     return {
+      _uid: p.id,
       rank,
       movement,
       rankChange,
@@ -141,7 +143,7 @@ async function getRankingHubData({ mode = 'doubles', filter = 'official', curren
       weeklyEloChange,
       nextTier,
       user: {
-        id: p.id,
+        player_code: toPublicPlayerCode(p.id),
         full_name: p.full_name,
         nickname: p.nickname,
         avatar_url: p.avatar_url,
@@ -186,7 +188,7 @@ async function getRankingHubData({ mode = 'doubles', filter = 'official', curren
       current.gapToNext = gap;
       current.isTopOne = false;
       current.targetPlayer = {
-        id: playerAbove.user.id,
+        player_code: playerAbove.user.player_code,
         name: playerAbove.user.full_name,
         rank: playerAbove.rank,
         elo: playerAbove.elo
@@ -211,6 +213,7 @@ async function getRankingHubData({ mode = 'doubles', filter = 'official', curren
     const nextTier = getNextTierInfo(p.elo);
 
     return {
+      _uid: p.id,
       rank: null,
       movement: 'NEW',
       rankChange: 0,
@@ -218,7 +221,7 @@ async function getRankingHubData({ mode = 'doubles', filter = 'official', curren
       weeklyEloChange,
       nextTier,
       user: {
-        id: p.id,
+        player_code: toPublicPlayerCode(p.id),
         full_name: p.full_name,
         nickname: p.nickname,
         avatar_url: p.avatar_url,
@@ -279,9 +282,10 @@ async function getRankingHubData({ mode = 'doubles', filter = 'official', curren
   // 8. Extract My Position if user is authenticated
   let myPosition = null;
   if (currentUserId) {
-    const myItem = allRankedPlayers.find(p => String(p.user?.id) === String(currentUserId));
+    const myItem = allRankedPlayers.find(p => String(p._uid) === String(currentUserId));
     if (myItem) {
-      myPosition = { ...myItem };
+      const { _uid, ...cleanMyItem } = myItem;
+      myPosition = cleanMyItem;
     } else {
       // User is authenticated but not in the active ranked list (e.g. newly created or special account)
       try {
@@ -299,7 +303,17 @@ async function getRankingHubData({ mode = 'doubles', filter = 'official', curren
             previousRank: null,
             weeklyEloChange: 0,
             nextTier: getNextTierInfo(1000),
-            user: u,
+            user: {
+              player_code: toPublicPlayerCode(u.id),
+              full_name: u.full_name,
+              nickname: u.nickname,
+              avatar_url: u.avatar_url,
+              selected_avatar_frame: u.selected_avatar_frame,
+              selected_title: u.selected_title,
+              badminton_level: u.badminton_level,
+              role: u.role,
+              academic_info: u.academic_info
+            },
             elo: 1000,
             peakElo: 1000,
             tier: tier.name,
@@ -328,6 +342,13 @@ async function getRankingHubData({ mode = 'doubles', filter = 'official', curren
     }
   }
 
+  // Xóa sạch trường nội bộ _uid trước khi trả về client để ẩn 100% UUID database
+  const stripInternalUid = (item) => {
+    if (!item) return item;
+    const { _uid, ...rest } = item;
+    return rest;
+  };
+
   return {
     season: {
       id: currentSeason.id,
@@ -339,8 +360,8 @@ async function getRankingHubData({ mode = 'doubles', filter = 'official', curren
     filter: currentFilter,
     snapshotWeek: baselineWeek,
     currentWeek,
-    podium,
-    rankings: filteredRankings,
+    podium: podium.map(stripInternalUid),
+    rankings: filteredRankings.map(stripInternalUid),
     totalPlayers: allRankedPlayers.length,
     establishedCount: allRankedPlayers.filter(p => !p.isProvisional).length,
     provisionalCount: allRankedPlayers.filter(p => p.isProvisional).length,
@@ -434,7 +455,7 @@ async function calculateSpotlight({ mode, allPlayers }) {
     });
 
     if (risingUserId && maxDelta > 0) {
-      const risingPlayer = allPlayers.find(p => p.user.id === risingUserId);
+      const risingPlayer = allPlayers.find(p => p._uid === risingUserId);
       if (risingPlayer) {
         rising = {
           user: risingPlayer.user,
@@ -482,7 +503,7 @@ async function calculateSpotlight({ mode, allPlayers }) {
     });
 
     if (mostActiveUserId && maxMatches > 0) {
-      const activePlayer = allPlayers.find(p => p.user.id === mostActiveUserId);
+      const activePlayer = allPlayers.find(p => p._uid === mostActiveUserId);
       if (activePlayer) {
         mostActive = {
           user: activePlayer.user,

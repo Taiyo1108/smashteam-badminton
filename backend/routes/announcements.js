@@ -1,7 +1,6 @@
 const express = require('express');
-const jwt = require('jsonwebtoken');
 const pool = require('../db');
-const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { authenticateToken, optionalAuth, isAdmin } = require('../middleware/auth');
 const {
   handleAnnouncementUploads,
   getPublicFileUrl,
@@ -12,24 +11,6 @@ const publicRouter = express.Router();
 const adminRouter = express.Router();
 
 const VALID_CATEGORIES = ['urgent', 'activity', 'shop', 'system', 'general'];
-
-// Middleware trích xuất user tùy chọn cho các route công khai (không bắt buộc đăng nhập)
-const optionalAuth = (req, res, next) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (!token) {
-    req.user = null;
-    return next();
-  }
-
-  try {
-    const verified = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = verified;
-  } catch (err) {
-    req.user = null;
-  }
-  next();
-};
 
 // Hàm validate URL an toàn (chỉ cho phép http, https hoặc đường dẫn cục bộ /uploads/)
 function isSafeUrl(url) {

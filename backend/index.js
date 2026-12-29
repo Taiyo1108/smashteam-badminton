@@ -20,61 +20,92 @@ const rankingRoutes = require('./routes/ranking');
 const announcementRoutes = require('./routes/announcements');
 const invitationRoutes = require('./routes/invitations');
 
+const path = require('path');
+const {
+  securityHeadersMiddleware,
+  redactSensitiveJsonMiddleware,
+} = require('./utils/security');
+const { globalApiRateLimiter } = require('./middleware/rateLimiter');
+
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
-// Middleware
+// Lớp bảo mật HTTP Headers & Bộ lọc chống rò rỉ khóa nhạy cảm (Defense-in-Depth)
+app.use(securityHeadersMiddleware);
+app.use(redactSensitiveJsonMiddleware);
+
+// Cấu hình danh sách Origin hợp lệ cho Production
 const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:5000',
   'http://127.0.0.1:3000',
   'http://127.0.0.1:5000',
   'https://smashteam.id.vn',
-  'https://www.smashteam.id.vn'
+  'https://www.smashteam.id.vn',
 ];
 
-app.use(cors({
-  origin: function (origin, callback) {
-    if (!origin) return callback(null, true);
-    
-    // Luôn cho phép trong môi trường dev hoặc test nội bộ
-    if (process.env.NODE_ENV !== 'production') {
-      return callback(null, true);
-    }
+const extraAllowedOrigins = [
+  process.env.FRONTEND_URL,
+  ...(process.env.CORS_ALLOWED_ORIGINS ? process.env.CORS_ALLOWED_ORIGINS.split(',') : []),
+]
+  .map((o) => (o ? o.trim().replace(/\/$/, '') : ''))
+  .filter(Boolean);
 
-    // Kiểm tra danh sách cố định
-    if (allowedOrigins.includes(origin)) {
-      return callback(null, true);
-    }
+const productionOriginSet = new Set([
+  ...allowedOrigins.map((o) => o.replace(/\/$/, '')),
+  ...extraAllowedOrigins,
+]);
 
-    // Cho phép các IP nội bộ / VPN Radmin (26.*, 192.168.*, 10.*, 172.*, localhost)
-    try {
-      const url = new URL(origin);
-      const hostname = url.hostname;
-      if (
-        hostname === 'localhost' ||
-        hostname === '127.0.0.1' ||
-        hostname.startsWith('26.') ||
-        hostname.startsWith('192.168.') ||
-        hostname.startsWith('10.') ||
-        hostname.endsWith('.id.vn') ||
-        hostname.endsWith('.vercel.app')
-      ) {
+app.use(
+  cors({
+    origin: function (origin, callback) {
+      // Cho phép request không có Origin header (Server-to-Server, Next.js SSR, Mobile/Curl)
+      if (!origin) return callback(null, true);
+
+      // Môi trường local development / LAN testing
+      if (process.env.NODE_ENV !== 'production') {
         return callback(null, true);
       }
-    } catch (e) {
-      // url parse error
-    }
 
-    callback(null, true); // Chấp nhận an toàn tránh lỗi 500 cho người dùng
-  },
-  credentials: true
-}));
-const path = require('path');
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+      const normalizedOrigin = origin.trim().replace(/\/$/, '');
+      if (productionOriginSet.has(normalizedOrigin)) {
+        return callback(null, true);
+      }
+
+      // Từ chối cấp quyền CORS cho domain lạ trên Production (không ném lỗi 500)
+      return callback(null, false);
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  })
+);
+
+// Giới hạn kích thước JSON/Form body chống tấn công tràn bộ nhớ (Memory Exhaustion DoS)
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+// Phục vụ file tĩnh an toàn (chặn thực thi script/HTML nhúng & chặn dotfiles)
+app.use(
+  '/uploads',
+  express.static(path.join(__dirname, 'uploads'), {
+    dotfiles: 'deny',
+    index: false,
+    maxAge: '7d',
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
+      );
+    },
+  })
+);
+
+// Rate Limit tổng thể bảo vệ toàn bộ cụm /api (360 req/phút/IP)
+app.use('/api', globalApiRateLimiter);
 
 // Routes
 app.use('/api/auth', authRoutes);
@@ -107,10 +138,16 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: `API endpoint không tồn tại: ${req.method} ${req.originalUrl}` });
 });
 
-// Global error handler
+// Global error handler (Không rò rỉ stack trace nội bộ ra ngoài)
 app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(500).json({ error: 'Something went wrong!' });
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Định dạng dữ liệu JSON không hợp lệ.' });
+  }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Dữ liệu gửi lên vượt quá giới hạn dung lượng cho phép.' });
+  }
+  console.error('[Unhandled Error]:', err && err.stack ? err.stack : err);
+  res.status(500).json({ error: 'Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.' });
 });
 
 const { startAutomationWorker } = require('./services/reservationAutomationService');

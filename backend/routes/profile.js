@@ -2,26 +2,14 @@ const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcrypt');
 const db = require('../db');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, invalidateAuthUserCache } = require('../middleware/auth');
+const { sanitizeUserResponse } = require('../utils/security');
 const { addXpToUser, updateQuestProgress } = require('../utils/gamification');
 const { getPlayerProfileStats } = require('../services/playerStatsService');
 const { calculateReliabilityScore } = require('../services/memberManagementService');
 const { getGuestPenaltyStatus, checkAndRevokeGuestPenalty } = require('../services/guestDisciplineService');
 const { getUnacknowledgedInactivityWarning, acknowledgeInactivityWarning } = require('../services/monthlyInactivityDisciplineService');
-const { CloudinaryStorage } = require('multer-storage-cloudinary');
-const multer = require('multer');
-const { cloudinary } = require('../utils/cloudinary');
-
-// Cấu hình lưu trữ Cloudinary riêng biệt cho Avatar người chơi
-const avatarStorage = new CloudinaryStorage({
-  cloudinary: cloudinary,
-  params: {
-    folder: 'avatars',
-    allowedFormats: ['jpg', 'png', 'jpeg', 'webp'],
-    transformation: [{ width: 300, height: 300, crop: 'fill', gravity: 'face' }]
-  }
-});
-const uploadAvatar = multer({ storage: avatarStorage });
+const { cloudinary, uploadAvatar } = require('../utils/cloudinary');
 
 // Helper trích xuất public_id của Cloudinary để xóa ảnh cũ
 function getPublicIdFromUrl(url) {
@@ -169,33 +157,29 @@ router.get('/me', authenticateToken, async (req, res) => {
         eloChange = eloAfter - eloBefore;
       }
 
-      // Xác định đồng đội (teammate) nếu đánh đôi
+      // Xác định đồng đội (teammate) nếu đánh đôi (ẩn UUID nội bộ)
       let teammate = null;
       if (isDoubles) {
         if (m.player1_id === userId && m.player1_partner_id) {
           teammate = {
-            id: m.player1_partner_id,
             name: m.player1_partner_name,
             nickname: m.player1_partner_nickname,
             avatar: m.player1_partner_avatar
           };
         } else if (m.player1_partner_id === userId && m.player1_id) {
           teammate = {
-            id: m.player1_id,
             name: m.player1_name,
             nickname: m.player1_nickname,
             avatar: m.player1_avatar
           };
         } else if (m.player2_id === userId && m.player2_partner_id) {
           teammate = {
-            id: m.player2_partner_id,
             name: m.player2_partner_name,
             nickname: m.player2_partner_nickname,
             avatar: m.player2_partner_avatar
           };
         } else if (m.player2_partner_id === userId && m.player2_id) {
           teammate = {
-            id: m.player2_id,
             name: m.player2_name,
             nickname: m.player2_nickname,
             avatar: m.player2_avatar
@@ -203,12 +187,11 @@ router.get('/me', authenticateToken, async (req, res) => {
         }
       }
 
-      // Xác định đối thủ (opponents)
+      // Xác định đối thủ (opponents - ẩn UUID nội bộ)
       const opponents = [];
       if (isTeam1) {
         if (m.player2_id) {
           opponents.push({
-            id: m.player2_id,
             name: m.player2_name,
             nickname: m.player2_nickname,
             avatar: m.player2_avatar
@@ -216,7 +199,6 @@ router.get('/me', authenticateToken, async (req, res) => {
         }
         if (isDoubles && m.player2_partner_id) {
           opponents.push({
-            id: m.player2_partner_id,
             name: m.player2_partner_name,
             nickname: m.player2_partner_nickname,
             avatar: m.player2_partner_avatar
@@ -225,7 +207,6 @@ router.get('/me', authenticateToken, async (req, res) => {
       } else {
         if (m.player1_id) {
           opponents.push({
-            id: m.player1_id,
             name: m.player1_name,
             nickname: m.player1_nickname,
             avatar: m.player1_avatar
@@ -233,7 +214,6 @@ router.get('/me', authenticateToken, async (req, res) => {
         }
         if (isDoubles && m.player1_partner_id) {
           opponents.push({
-            id: m.player1_partner_id,
             name: m.player1_partner_name,
             nickname: m.player1_partner_nickname,
             avatar: m.player1_partner_avatar
@@ -436,11 +416,12 @@ router.get('/me', authenticateToken, async (req, res) => {
     // 6. Fetch comprehensive competitive stats & achievements from playerStatsService
     const stats = await getPlayerProfileStats(userId);
 
+    res.setHeader('Cache-Control', 'no-store, private');
     res.json({
-      player: {
+      player: sanitizeUserResponse({
         ...player,
         ...(stats?.player || {})
-      },
+      }),
       singles: stats?.singles || null,
       doubles: stats?.doubles || null,
       overall: stats?.overall || null,
@@ -519,26 +500,50 @@ router.post('/rsvp', authenticateToken, async (req, res) => {
   }
 });
 
-// PUT /api/profile/update - Cập nhật thông tin chi tiết hồ sơ
+// PUT /api/profile/update - Cập nhật thông tin chi tiết hồ sơ (Tuyệt đối không trả về password_hash hay dữ liệu nội bộ)
 router.put('/update', authenticateToken, async (req, res) => {
   try {
     const userId = req.user.id;
     const { full_name, nickname, academic_info, soft_skills } = req.body;
 
-    if (!full_name) {
-      return res.status(400).json({ error: 'Họ và tên bắt buộc không được để trống.' });
+    const cleanFullName = typeof full_name === 'string' ? full_name.trim() : '';
+    if (!cleanFullName || cleanFullName.length < 2 || cleanFullName.length > 80) {
+      return res.status(400).json({ error: 'Họ và tên phải có độ dài từ 2 đến 80 ký tự.' });
     }
 
-    const softSkillsJson = Array.isArray(soft_skills) ? JSON.stringify(soft_skills) : JSON.stringify([]);
+    const cleanNickname = typeof nickname === 'string' && nickname.trim() ? nickname.trim() : null;
+    if (cleanNickname && cleanNickname.length > 40) {
+      return res.status(400).json({ error: 'Biệt danh (Nickname) tối đa 40 ký tự.' });
+    }
+
+    const cleanAcademic = typeof academic_info === 'string' && academic_info.trim() ? academic_info.trim() : null;
+    if (cleanAcademic && cleanAcademic.length > 120) {
+      return res.status(400).json({ error: 'Thông tin Khoa/Trường tối đa 120 ký tự.' });
+    }
+
+    const safeSkills = Array.isArray(soft_skills)
+      ? soft_skills
+          .filter((s) => typeof s === 'string' && s.trim().length > 0)
+          .slice(0, 15)
+          .map((s) => s.trim().slice(0, 50))
+      : [];
+    const softSkillsJson = JSON.stringify(safeSkills);
 
     const result = await db.query(
       `UPDATE users 
        SET full_name = $1, nickname = $2, academic_info = $3, soft_skills = $4
-       WHERE id = $5 RETURNING *`,
-      [full_name.trim(), nickname ? nickname.trim() : null, academic_info ? academic_info.trim() : null, softSkillsJson, userId]
+       WHERE id = $5
+       RETURNING id, full_name, nickname, phone_zalo, email, academic_info, badminton_level,
+                 soft_skills, role, avatar_url, gender, status, hand_preference, play_style,
+                 selected_avatar_frame, selected_title,
+                 elo_singles, matches_singles, win_rate_singles,
+                 elo_doubles, matches_doubles, win_rate_doubles,
+                 level, xp, smash_coins, is_profile_completed, created_at`,
+      [cleanFullName, cleanNickname, cleanAcademic, softSkillsJson, userId]
     );
 
-    res.json({ success: true, player: result.rows[0] });
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.json({ success: true, player: sanitizeUserResponse(result.rows[0]) });
   } catch (error) {
     console.error('Error updating profile:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -600,8 +605,8 @@ router.put('/change-password', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Vui lòng điền đầy đủ mật khẩu cũ và mật khẩu mới.' });
     }
 
-    if (new_password.length < 6) {
-      return res.status(400).json({ error: 'Mật khẩu mới phải đạt độ dài tối thiểu là 6 ký tự.' });
+    if (new_password.length < 6 || new_password.length > 128 || String(old_password).length > 128) {
+      return res.status(400).json({ error: 'Mật khẩu phải có độ dài từ 6 đến 128 ký tự.' });
     }
 
     // Lấy password_hash hiện tại
@@ -627,6 +632,7 @@ router.put('/change-password', authenticateToken, async (req, res) => {
       'UPDATE users SET password_hash = $1 WHERE id = $2',
       [newHash, userId]
     );
+    invalidateAuthUserCache(userId);
 
     res.json({ success: true, message: 'Đổi mật khẩu thành công.' });
   } catch (error) {

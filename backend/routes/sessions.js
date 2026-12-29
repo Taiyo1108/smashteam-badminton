@@ -1,8 +1,9 @@
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
 const db = require('../db');
-const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { authenticateToken, optionalAuth, isAdmin } = require('../middleware/auth');
+const { checkinCodeRateLimiter } = require('../middleware/rateLimiter');
+const { sanitizeSessionForPublic } = require('../utils/security');
 const {
   getSessionDetails,
   reserveSession,
@@ -22,20 +23,6 @@ const {
   respondToInvitation,
   getInvitationAnalytics
 } = require('../services/sessionInvitationService');
-
-// Middleware giải mã token tùy chọn (nếu có)
-const optionalAuth = (req, res, next) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (token) {
-    try {
-      req.user = jwt.verify(token, process.env.JWT_SECRET);
-    } catch (e) {
-      // Bỏ qua lỗi token hết hạn khi xem công khai
-    }
-  }
-  next();
-};
 
 // GET /api/sessions - Lấy danh sách các buổi tập kèm số liệu slots, waitlist và trạng thái của user
 router.get('/', optionalAuth, async (req, res) => {
@@ -105,7 +92,10 @@ router.get('/', optionalAuth, async (req, res) => {
       });
     }
 
-    res.json(sessions);
+    const isAdminUser = req.user?.role === 'admin';
+    const safeSessions = sessions.map((s) => sanitizeSessionForPublic(s, isAdminUser));
+
+    res.json(safeSessions);
   } catch (error) {
     console.error('Error fetching sessions:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -232,7 +222,8 @@ router.get('/:id', optionalAuth, async (req, res) => {
   try {
     const { id } = req.params;
     const userId = req.user?.id || null;
-    const data = await getSessionDetails(id, userId);
+    const isAdminUser = req.user?.role === 'admin';
+    const data = await getSessionDetails(id, userId, { isAdmin: isAdminUser });
     res.json(data);
   } catch (error) {
     console.error('Error fetching session details:', error);
@@ -353,8 +344,8 @@ router.post('/:id/waitlist/claim', authenticateToken, async (req, res) => {
   }
 });
 
-// POST /api/sessions/:id/qr-check-in - Thành viên quét mã QR điểm danh tại sân
-router.post('/:id/qr-check-in', authenticateToken, async (req, res) => {
+// POST /api/sessions/:id/qr-check-in - Thành viên quét mã QR điểm danh tại sân (Chống brute-force mã điểm danh)
+router.post('/:id/qr-check-in', authenticateToken, checkinCodeRateLimiter, async (req, res) => {
   try {
     const sessionId = req.params.id;
     const userId = req.user.id;
@@ -407,8 +398,8 @@ async function handleSessionCheckout(req, res) {
   }
 }
 
-// POST /api/sessions/code-check-in - Điểm danh bằng mã 5 ký tự thủ công
-router.post('/code-check-in', authenticateToken, async (req, res) => {
+// POST /api/sessions/code-check-in - Điểm danh bằng mã 5 ký tự thủ công (Chống brute-force mã sân)
+router.post('/code-check-in', authenticateToken, checkinCodeRateLimiter, async (req, res) => {
   const userId = req.user.id;
   const rawCode = (req.body.code || '').trim().toUpperCase();
 

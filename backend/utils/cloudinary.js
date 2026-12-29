@@ -38,12 +38,17 @@ const localDiskStorage = multer.diskStorage({
   }
 });
 
+// Danh sách định dạng ảnh an toàn (Chặn tuyệt đối .svg / image/svg+xml chống Stored XSS)
+const ALLOWED_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
 // Kiểm tra loại file hình ảnh hợp lệ
 const imageFileFilter = (req, file, cb) => {
-  if (file.mimetype.startsWith('image/')) {
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (ALLOWED_IMAGE_MIMES.includes(file.mimetype) && ALLOWED_IMAGE_EXTENSIONS.includes(ext)) {
     cb(null, true);
   } else {
-    cb(new Error('Chỉ chấp nhận tệp hình ảnh (JPG, PNG, WEBP, GIF).'));
+    cb(new Error('Chỉ chấp nhận tệp hình ảnh an toàn (JPG, JPEG, PNG, WEBP, GIF). Không hỗ trợ SVG.'));
   }
 };
 
@@ -96,8 +101,20 @@ if (isCloudinaryConfigured) {
     }
   });
 
-  upload = wrapMulter(multer({ storage: mediaStorage, fileFilter: imageFileFilter }));
-  uploadAvatar = wrapMulter(multer({ storage: avatarStorage, fileFilter: imageFileFilter }));
+  upload = wrapMulter(
+    multer({
+      storage: mediaStorage,
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter: imageFileFilter,
+    })
+  );
+  uploadAvatar = wrapMulter(
+    multer({
+      storage: avatarStorage,
+      limits: { fileSize: 5 * 1024 * 1024 },
+      fileFilter: imageFileFilter,
+    })
+  );
 } else {
   console.log('[Storage] Chế độ lưu trữ: Local Disk Storage tại /backend/uploads');
   const localMulter = multer({ 

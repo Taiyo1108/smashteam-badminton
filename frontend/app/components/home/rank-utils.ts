@@ -1,5 +1,6 @@
 export type LeaderboardPlayer = {
-  id: number | string;
+  id?: number | string;
+  rank?: number;
   full_name: string;
   elo_score: number;
   win_rate: number;

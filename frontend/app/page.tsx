@@ -194,17 +194,7 @@ export default function Home() {
     { id: 3, title: "Highlight Pha Cầu Smash Kịch Tính", type: "video", url: "https://www.youtube.com/embed/dQw4w9WgXcQ" }
   ]);
 
-  // Leaderboard data
-  const [leaderboard, setLeaderboard] = useState<any[]>([
-    { id: "1", full_name: "Nguyễn Văn A", elo_score: 1850, win_rate: 78.5, rank_name: getRankName(1850), total_matches: 24 },
-    { id: "2", full_name: "Trần Thị B", elo_score: 1680, win_rate: 71.0, rank_name: getRankName(1680), total_matches: 18 },
-    { id: "3", full_name: "Lê Hoàng C", elo_score: 1480, win_rate: 62.5, rank_name: getRankName(1480), total_matches: 14 },
-    { id: "4", full_name: "Phạm D", elo_score: 1320, win_rate: 54.0, rank_name: getRankName(1320), total_matches: 10 },
-    { id: "5", full_name: "Đặng E", elo_score: 1150, win_rate: 48.0, rank_name: getRankName(1150), total_matches: 6 },
-    { id: "6", full_name: "Hoàng Văn F", elo_score: 1050, win_rate: 40.0, rank_name: getRankName(1050), total_matches: 4 },
-  ]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [leaderboardType, setLeaderboardType] = useState<"singles" | "doubles">("doubles");
 
   // Sessions / Schedule data
   const [upcomingSessions, setUpcomingSessions] = useState<any[]>([]);
@@ -419,28 +409,6 @@ export default function Home() {
       })
       .catch(e => console.error("Error loading past sessions:", e));
   };
-
-  useEffect(() => {
-    fetch(`${API_URL}/api/users/leaderboard?type=${leaderboardType}&t=${Date.now()}`)
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          const formatted = data.map((item: any) => {
-            const elo = Number(item.elo_score) || 1000;
-            return {
-              id: item.id,
-              full_name: item.full_name,
-              elo_score: elo,
-              win_rate: item.win_rate ? parseFloat(item.win_rate) : 0,
-              rank_name: getRankName(elo),
-              total_matches: item.total_matches || 0
-            };
-          });
-          setLeaderboard(formatted);
-        }
-      })
-      .catch(e => console.error("Error loading leaderboard:", e));
-  }, [leaderboardType]);
 
   const handleRsvp = async (sessionId: number, status: "going" | "absent") => {
     const token = localStorage.getItem("admin_token") || localStorage.getItem("token");

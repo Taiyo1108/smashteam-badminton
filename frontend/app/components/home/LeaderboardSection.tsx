@@ -39,8 +39,8 @@ function LeaderboardSection({ initialSingles, initialDoubles }: Props) {
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         if (!Array.isArray(data)) return;
-        const formatted: LeaderboardPlayer[] = data.map((item: any) => ({
-          id: item.id,
+        const formatted: LeaderboardPlayer[] = data.map((item: any, idx: number) => ({
+          rank: Number(item.rank ?? idx + 1),
           full_name: String(item.full_name ?? ""),
           elo_score: Number(item.elo_score ?? 1000),
           win_rate: item.win_rate ? parseFloat(item.win_rate) : 0,
@@ -108,7 +108,7 @@ function LeaderboardSection({ initialSingles, initialDoubles }: Props) {
         ) : (
           top3.map((p, i) => (
             <article
-              key={p.id}
+              key={p.rank ?? `${p.full_name}-${i}`}
               className="grid md:grid-cols-2 gap-8 items-center rounded-[32px] bg-white border border-black/5 shadow-[0_4px_32px_rgba(0,0,0,0.05)] p-4 md:p-6"
             >
               <div className="flex items-center justify-center rounded-3xl bg-black text-white min-h-[220px] relative overflow-hidden">
@@ -170,7 +170,7 @@ function LeaderboardSection({ initialSingles, initialDoubles }: Props) {
         <div className="space-y-2 max-h-[380px] overflow-y-auto">
           {filtered.map((u, idx) => (
             <div
-              key={u.id}
+              key={u.rank ?? `${u.full_name}-${idx}`}
               className="flex items-center justify-between p-3 rounded-2xl hover:bg-slate-50 border border-transparent hover:border-black/5 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">

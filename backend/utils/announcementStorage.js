@@ -25,7 +25,6 @@ const ALLOWED_ATTACHMENT_MIMES = [
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/zip',
   'application/x-zip-compressed',
-  'application/octet-stream',
   'image/jpeg',
   'image/png',
   'image/webp'
@@ -64,8 +63,8 @@ const fileFilter = (req, file, cb) => {
   }
 
   if (file.fieldname === 'attachment') {
-    if (!ALLOWED_ATTACHMENT_EXTENSIONS.includes(ext)) {
-      return cb(new Error(`Tài liệu không hỗ trợ định dạng ${ext}. Chỉ chấp nhận PDF, DOC, DOCX, XLS, XLSX, ZIP, ảnh.`));
+    if (!ALLOWED_ATTACHMENT_EXTENSIONS.includes(ext) || !ALLOWED_ATTACHMENT_MIMES.includes(file.mimetype)) {
+      return cb(new Error(`Tài liệu không hỗ trợ định dạng ${ext} (${file.mimetype}). Chỉ chấp nhận PDF, DOC, DOCX, XLS, XLSX, ZIP, ảnh.`));
     }
     return cb(null, true);
   }
