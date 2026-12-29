@@ -72,7 +72,7 @@ export default function EventDetailAndRegistration() {
 
   // Tự động điền dữ liệu nếu thành viên đã đăng nhập
   useEffect(() => {
-    const token = localStorage.getItem("admin_token");
+    const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
     if (token) {
       fetch(`${API_URL}/api/profile/me`, {
         headers: { Authorization: `Bearer ${token}` }

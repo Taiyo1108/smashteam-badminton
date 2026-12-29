@@ -154,10 +154,14 @@ export default function OnboardingPage() {
       const data = await res.json();
 
       if (res.ok) {
-        // Cập nhật token và user trong localStorage
+        // Cập nhật token và user trong localStorage (chỉ lưu admin_token nếu là admin)
         if (data.token) {
           localStorage.setItem("token", data.token);
-          localStorage.setItem("admin_token", data.token);
+          if (data.user?.role === "admin") {
+            localStorage.setItem("admin_token", data.token);
+          } else {
+            localStorage.removeItem("admin_token");
+          }
         }
         if (data.user) {
           localStorage.setItem("user", JSON.stringify(data.user));

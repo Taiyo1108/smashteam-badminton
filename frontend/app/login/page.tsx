@@ -38,7 +38,7 @@ export default function UnifiedLogin() {
         localStorage.removeItem("user");
         localStorage.removeItem("user_role");
       } else {
-        const token = localStorage.getItem("admin_token");
+        const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
         const role = localStorage.getItem("user_role");
         if (token) {
           try {
@@ -77,8 +77,12 @@ export default function UnifiedLogin() {
 
         const data = await res.json();
         if (res.ok) {
-          localStorage.setItem("admin_token", data.token);
           localStorage.setItem("token", data.token);
+          if (data.user?.role === "admin") {
+            localStorage.setItem("admin_token", data.token);
+          } else {
+            localStorage.removeItem("admin_token");
+          }
           localStorage.setItem("user", JSON.stringify(data.user));
           localStorage.setItem("user_role", data.user.role);
 
@@ -150,8 +154,8 @@ export default function UnifiedLogin() {
 
         const data = await res.json();
         if (res.ok) {
-          localStorage.setItem("admin_token", data.token);
           localStorage.setItem("token", data.token);
+          localStorage.removeItem("admin_token");
           localStorage.setItem("user", JSON.stringify(data.user));
           localStorage.setItem("user_role", data.user.role);
 
@@ -189,8 +193,12 @@ export default function UnifiedLogin() {
 
       const data = await res.json();
       if (res.ok) {
-        localStorage.setItem("admin_token", data.token);
         localStorage.setItem("token", data.token);
+        if (data.user?.role === "admin") {
+          localStorage.setItem("admin_token", data.token);
+        } else {
+          localStorage.removeItem("admin_token");
+        }
         localStorage.setItem("user", JSON.stringify(data.user));
         localStorage.setItem("user_role", data.user.role);
 

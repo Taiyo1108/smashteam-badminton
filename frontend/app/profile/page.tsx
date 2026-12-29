@@ -166,7 +166,7 @@ export default function ProfilePage() {
   // Fetch dữ liệu từ API /api/profile/me
   const fetchProfileData = async () => {
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
       if (!token) {
         router.push("/login");
         return;
@@ -237,7 +237,7 @@ export default function ProfilePage() {
 
   const fetchGamificationData = async () => {
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
       if (!token) return;
 
       const headers = { Authorization: `Bearer ${token}` };
@@ -280,7 +280,7 @@ export default function ProfilePage() {
 
     setIsUsingShield(true);
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
       const res = await fetch(`${API_URL}/api/gamification/shield/use`, {
         method: "POST",
         headers: {
@@ -363,7 +363,7 @@ export default function ProfilePage() {
 
   const fetchShopItems = async () => {
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
       if (!token) return;
       const headers = { Authorization: `Bearer ${token}` };
       const res = await fetch(`${API_URL}/api/shop/items`, { headers });
@@ -603,7 +603,7 @@ export default function ProfilePage() {
 
     setEquippingItemId(itemId);
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
       const url = `${API_URL}/api/gamification/inventory/${itemId}/${isEquipped ? 'unequip' : 'equip'}`;
       const res = await fetch(url, {
         method: "POST",
@@ -652,7 +652,7 @@ export default function ProfilePage() {
     if (updatingRsvp) return;
     setUpdatingRsvp(true);
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
       const res = await fetch(`${API_URL}/api/profile/rsvp`, {
         method: "POST",
         headers: {
@@ -683,19 +683,56 @@ export default function ProfilePage() {
     setIsSavingProfile(true);
 
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
+      const payload: Record<string, unknown> = {};
+      const currentPlayer = playerData?.player;
+      const trimmedFullName = fullName.trim();
+      const trimmedNickname = nickname.trim();
+      const trimmedAcademic = academicInfo.trim();
+
+      if (!currentPlayer || trimmedFullName !== (currentPlayer.full_name || "").trim()) {
+        payload.full_name = trimmedFullName;
+      }
+      if (!currentPlayer || trimmedNickname !== (currentPlayer.nickname || "").trim()) {
+        payload.nickname = trimmedNickname || null;
+      }
+      if (!currentPlayer || trimmedAcademic !== (currentPlayer.academic_info || "").trim()) {
+        payload.academic_info = trimmedAcademic || null;
+      }
+
+      const prevSkills: string[] = Array.isArray(currentPlayer?.soft_skills)
+        ? currentPlayer.soft_skills
+        : typeof currentPlayer?.soft_skills === "string"
+          ? (() => {
+              try {
+                const parsed = JSON.parse(currentPlayer.soft_skills);
+                return Array.isArray(parsed) ? parsed : [];
+              } catch {
+                return [];
+              }
+            })()
+          : [];
+      if (
+        !currentPlayer ||
+        prevSkills.length !== selectedSkills.length ||
+        prevSkills.some((s, idx) => s !== selectedSkills[idx])
+      ) {
+        payload.soft_skills = selectedSkills;
+      }
+
+      if (Object.keys(payload).length === 0) {
+        showToast("Không có thay đổi nào cần cập nhật.");
+        setIsSettingsModalOpen(false);
+        return;
+      }
+
       const res = await fetch(`${API_URL}/api/profile/update`, {
-        method: "PUT",
+        method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({
-          full_name: fullName,
-          nickname: nickname,
-          academic_info: academicInfo,
-          soft_skills: selectedSkills
-        })
+        body: JSON.stringify(payload)
       });
 
       const data = await res.json();
@@ -742,7 +779,7 @@ export default function ProfilePage() {
     setIsUploadingAvatar(true);
 
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
       const formData = new FormData();
       formData.append("avatar", avatarFile);
 
@@ -786,7 +823,7 @@ export default function ProfilePage() {
 
     setIsChangingPassword(true);
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
       const res = await fetch(`${API_URL}/api/profile/change-password`, {
         method: "PUT",
         headers: {

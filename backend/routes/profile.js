@@ -500,47 +500,81 @@ router.post('/rsvp', authenticateToken, async (req, res) => {
   }
 });
 
-// PUT /api/profile/update - Cập nhật thông tin chi tiết hồ sơ (Tuyệt đối không trả về password_hash hay dữ liệu nội bộ)
-router.put('/update', authenticateToken, async (req, res) => {
+// PATCH /api/profile/update - Cập nhật từng phần (Partial Update) thông tin hồ sơ
+// Chỉ cập nhật đúng các trường được gửi lên, tuyệt đối không ghi đè trường không truyền và không trả password_hash
+router.patch('/update', authenticateToken, async (req, res) => {
   try {
     const userId = req.user.id;
-    const { full_name, nickname, academic_info, soft_skills } = req.body;
+    const body = req.body || {};
 
-    const cleanFullName = typeof full_name === 'string' ? full_name.trim() : '';
-    if (!cleanFullName || cleanFullName.length < 2 || cleanFullName.length > 80) {
-      return res.status(400).json({ error: 'Họ và tên phải có độ dài từ 2 đến 80 ký tự.' });
+    const setClauses = [];
+    const params = [];
+    let paramIdx = 1;
+
+    if (Object.prototype.hasOwnProperty.call(body, 'full_name')) {
+      const cleanFullName = typeof body.full_name === 'string' ? body.full_name.trim() : '';
+      if (!cleanFullName || cleanFullName.length < 2 || cleanFullName.length > 80) {
+        return res.status(400).json({ error: 'Họ và tên phải có độ dài từ 2 đến 80 ký tự.' });
+      }
+      setClauses.push(`full_name = $${paramIdx++}`);
+      params.push(cleanFullName);
     }
 
-    const cleanNickname = typeof nickname === 'string' && nickname.trim() ? nickname.trim() : null;
-    if (cleanNickname && cleanNickname.length > 40) {
-      return res.status(400).json({ error: 'Biệt danh (Nickname) tối đa 40 ký tự.' });
+    if (Object.prototype.hasOwnProperty.call(body, 'nickname')) {
+      const cleanNickname =
+        typeof body.nickname === 'string' && body.nickname.trim() ? body.nickname.trim() : null;
+      if (cleanNickname && cleanNickname.length > 40) {
+        return res.status(400).json({ error: 'Biệt danh (Nickname) tối đa 40 ký tự.' });
+      }
+      setClauses.push(`nickname = $${paramIdx++}`);
+      params.push(cleanNickname);
     }
 
-    const cleanAcademic = typeof academic_info === 'string' && academic_info.trim() ? academic_info.trim() : null;
-    if (cleanAcademic && cleanAcademic.length > 120) {
-      return res.status(400).json({ error: 'Thông tin Khoa/Trường tối đa 120 ký tự.' });
+    if (Object.prototype.hasOwnProperty.call(body, 'academic_info')) {
+      const cleanAcademic =
+        typeof body.academic_info === 'string' && body.academic_info.trim()
+          ? body.academic_info.trim()
+          : null;
+      if (cleanAcademic && cleanAcademic.length > 120) {
+        return res.status(400).json({ error: 'Thông tin Khoa/Trường tối đa 120 ký tự.' });
+      }
+      setClauses.push(`academic_info = $${paramIdx++}`);
+      params.push(cleanAcademic);
     }
 
-    const safeSkills = Array.isArray(soft_skills)
-      ? soft_skills
-          .filter((s) => typeof s === 'string' && s.trim().length > 0)
-          .slice(0, 15)
-          .map((s) => s.trim().slice(0, 50))
-      : [];
-    const softSkillsJson = JSON.stringify(safeSkills);
+    if (Object.prototype.hasOwnProperty.call(body, 'soft_skills')) {
+      if (!Array.isArray(body.soft_skills)) {
+        return res.status(400).json({ error: 'Danh sách kỹ năng (soft_skills) phải là mảng.' });
+      }
+      const safeSkills = body.soft_skills
+        .filter((s) => typeof s === 'string' && s.trim().length > 0)
+        .slice(0, 15)
+        .map((s) => s.trim().slice(0, 50));
+      setClauses.push(`soft_skills = $${paramIdx++}`);
+      params.push(JSON.stringify(safeSkills));
+    }
 
+    if (setClauses.length === 0) {
+      return res.status(400).json({ error: 'Không có trường hợp lệ nào được gửi lên để cập nhật.' });
+    }
+
+    params.push(userId);
     const result = await db.query(
-      `UPDATE users 
-       SET full_name = $1, nickname = $2, academic_info = $3, soft_skills = $4
-       WHERE id = $5
+      `UPDATE users
+       SET ${setClauses.join(', ')}
+       WHERE id = $${paramIdx}
        RETURNING id, full_name, nickname, phone_zalo, email, academic_info, badminton_level,
                  soft_skills, role, avatar_url, gender, status, hand_preference, play_style,
                  selected_avatar_frame, selected_title,
                  elo_singles, matches_singles, win_rate_singles,
                  elo_doubles, matches_doubles, win_rate_doubles,
                  level, xp, smash_coins, is_profile_completed, created_at`,
-      [cleanFullName, cleanNickname, cleanAcademic, softSkillsJson, userId]
+      params
     );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    }
 
     res.setHeader('Cache-Control', 'no-store, private');
     res.json({ success: true, player: sanitizeUserResponse(result.rows[0]) });

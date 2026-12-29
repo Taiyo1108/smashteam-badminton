@@ -19,7 +19,7 @@ function SiteNav() {
     // Trang chính luôn sáng — gỡ class dark còn sót khi điều hướng từ trang tài khoản về
     document.documentElement.classList.remove("dark");
     try {
-      const token = localStorage.getItem("admin_token");
+      const token = localStorage.getItem("token") || localStorage.getItem("admin_token");
       if (!token) {
         setAuth({ loggedIn: false, role: "" });
         return;

@@ -137,7 +137,7 @@ export default function QRScannerModal({
     setErrorMessage(null);
 
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
+      const token = typeof window !== "undefined" ? (localStorage.getItem("token") || localStorage.getItem("admin_token")) : null;
       let checkinData: CheckedInAttendee;
 
       // Gọi API điểm danh thực tế
