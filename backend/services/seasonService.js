@@ -312,15 +312,18 @@ function computeSignatureMoment({
 // 1. QUẢN LÝ SEASON (CRUD & LIFECYCLE)
 // ============================================================================
 
-async function listSeasons() {
+async function listSeasons({ onlyVisible = false } = {}) {
+  const whereClause = onlyVisible ? 'WHERE COALESCE(s.is_visible, TRUE) = TRUE' : '';
   const res = await db.query(
     `SELECT s.*,
+            COALESCE(s.is_visible, TRUE) AS is_visible,
             u.full_name AS created_by_name,
             (SELECT COUNT(*)::int FROM season_statistics ss WHERE ss.season_id = s.id) AS recap_count,
             (SELECT COUNT(*)::int FROM season_statistics ss WHERE ss.season_id = s.id AND ss.reward_eligible = true) AS reward_eligible_count,
             (SELECT COUNT(*)::int FROM season_rewards sr WHERE sr.season_id = s.id AND sr.is_active = true) AS rewards_count
      FROM seasons s
      LEFT JOIN users u ON s.created_by = u.id
+     ${whereClause}
      ORDER BY CASE s.status WHEN 'ACTIVE' THEN 1 WHEN 'CLOSING' THEN 2 WHEN 'SCHEDULED' THEN 3 WHEN 'DRAFT' THEN 4 ELSE 5 END, s.id DESC`
   );
   return res.rows;
@@ -339,20 +342,23 @@ async function getSeasonById(seasonId) {
 
 async function getCurrentSeasonOverview() {
   const activeRes = await db.query(
-    `SELECT * FROM seasons WHERE status IN ('ACTIVE', 'CLOSING') OR is_active = true
+    `SELECT * FROM seasons
+     WHERE COALESCE(is_visible, TRUE) = TRUE
+       AND (status IN ('ACTIVE', 'CLOSING') OR is_active = true)
      ORDER BY CASE status WHEN 'ACTIVE' THEN 1 WHEN 'CLOSING' THEN 2 ELSE 3 END, id DESC
      LIMIT 1`
   );
   const latestPublishedRecapRes = await db.query(
-    `SELECT id, name, start_date, end_date, status, recap_published_at, closed_at
+    `SELECT id, name, start_date, end_date, status, recap_published_at, closed_at, COALESCE(is_visible, TRUE) AS is_visible
      FROM seasons
-     WHERE recap_published_at IS NOT NULL
+     WHERE COALESCE(is_visible, TRUE) = TRUE AND recap_published_at IS NOT NULL
      ORDER BY id DESC
      LIMIT 1`
   );
   const allSeasonsRes = await db.query(
-    `SELECT id, name, description, start_date, end_date, status, is_active, activated_at, closed_at, reset_executed_at, recap_published_at
+    `SELECT id, name, description, start_date, end_date, status, is_active, COALESCE(is_visible, TRUE) AS is_visible, activated_at, closed_at, reset_executed_at, recap_published_at
      FROM seasons
+     WHERE COALESCE(is_visible, TRUE) = TRUE
      ORDER BY id DESC`
   );
 
@@ -445,6 +451,44 @@ async function updateSeason(seasonId, { name, description, start_date, end_date,
       beforeState: cur,
       afterState: updRes.rows[0],
       details: `Cập nhật cấu hình mùa giải "${nextName}"`
+    });
+
+    await client.query('COMMIT');
+    return updRes.rows[0];
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function toggleSeasonVisibility(seasonId, isVisible, adminId) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const curRes = await client.query(`SELECT * FROM seasons WHERE id = $1 FOR UPDATE`, [seasonId]);
+    if (curRes.rows.length === 0) throw new Error('Không tìm thấy mùa giải.');
+    const cur = curRes.rows[0];
+    const nextVisible = Boolean(isVisible);
+
+    const updRes = await client.query(
+      `UPDATE seasons
+       SET is_visible = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $2
+       RETURNING *`,
+      [nextVisible, seasonId]
+    );
+
+    await logSeasonAudit(client, {
+      seasonId,
+      adminId,
+      action: nextVisible ? 'SHOW_SEASON' : 'HIDE_SEASON',
+      beforeState: { is_visible: cur.is_visible },
+      afterState: { is_visible: nextVisible },
+      details: nextVisible
+        ? `Hiện mùa giải "${cur.name}" trên trang công khai`
+        : `Ẩn mùa giải "${cur.name}" khỏi trang công khai`
     });
 
     await client.query('COMMIT');
@@ -4095,6 +4139,7 @@ module.exports = {
   getCurrentSeasonOverview,
   createSeason,
   updateSeason,
+  toggleSeasonVisibility,
   activateSeason,
   initiateCloseSeason,
   togglePublishRecap,

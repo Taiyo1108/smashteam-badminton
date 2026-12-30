@@ -8,6 +8,7 @@ export interface SeasonItem {
   end_date: string;
   status: SeasonStatus;
   is_active: boolean;
+  is_visible?: boolean;
   activated_at?: string | null;
   closed_at?: string | null;
   reset_executed_at?: string | null;

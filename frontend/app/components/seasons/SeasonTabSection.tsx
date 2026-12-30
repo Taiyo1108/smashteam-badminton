@@ -35,10 +35,14 @@ interface CountdownState {
   ended: boolean;
 }
 
-function computeCountdown(endDateStr?: string | null): CountdownState {
-  if (!endDateStr) return { days: 0, hours: 0, minutes: 0, seconds: 0, ended: true };
-  const datePart = String(endDateStr).slice(0, 10);
-  const target = new Date(`${datePart}T23:59:59+07:00`).getTime();
+function computeCountdown(
+  dateStr?: string | null,
+  boundary: "start" | "end" = "end"
+): CountdownState {
+  if (!dateStr) return { days: 0, hours: 0, minutes: 0, seconds: 0, ended: true };
+  const datePart = String(dateStr).slice(0, 10);
+  const timePart = boundary === "start" ? "00:00:00+07:00" : "23:59:59+07:00";
+  const target = new Date(`${datePart}T${timePart}`).getTime();
   const diff = target - Date.now();
   if (diff <= 0 || Number.isNaN(diff)) {
     return { days: 0, hours: 0, minutes: 0, seconds: 0, ended: true };
@@ -185,15 +189,27 @@ export default function SeasonTabSection() {
     [seasons, selectedSeasonId, summaryData]
   );
 
-  // Update countdown every second
+  const isUnactivatedSeason =
+    currentSeason?.status === "DRAFT" || currentSeason?.status === "SCHEDULED";
+
+  // Update countdown every second:
+  // - Mùa chưa kích hoạt (DRAFT/SCHEDULED): đếm ngược tới thời điểm BẮT ĐẦU KHỞI TRANH (start_date)
+  // - Mùa đang diễn ra (ACTIVE/CLOSING): đếm ngược tới thời điểm KẾT THÚC MÙA GIẢI (end_date)
   useEffect(() => {
-    if (!currentSeason?.end_date) return;
-    setCountdown(computeCountdown(currentSeason.end_date));
+    const targetDate = isUnactivatedSeason
+      ? currentSeason?.start_date
+      : currentSeason?.end_date;
+    const boundary: "start" | "end" = isUnactivatedSeason ? "start" : "end";
+    if (!targetDate) {
+      setCountdown({ days: 0, hours: 0, minutes: 0, seconds: 0, ended: true });
+      return;
+    }
+    setCountdown(computeCountdown(targetDate, boundary));
     const t = setInterval(() => {
-      setCountdown(computeCountdown(currentSeason.end_date));
+      setCountdown(computeCountdown(targetDate, boundary));
     }, 1000);
     return () => clearInterval(t);
-  }, [currentSeason?.end_date]);
+  }, [currentSeason?.start_date, currentSeason?.end_date, isUnactivatedSeason]);
 
   // Fetch season summary
   const fetchSummary = useCallback(async (seasonId: number) => {
@@ -632,6 +648,10 @@ export default function SeasonTabSection() {
                       <Clock className="w-3.5 h-3.5 text-amber-300" />
                       {currentSeason.status === "CLOSED"
                         ? "Mùa giải đã hoàn tất"
+                        : isUnactivatedSeason
+                        ? !currentSeason.start_date || countdown.ended
+                          ? "Sắp khởi tranh mùa giải"
+                          : "Đếm ngược khởi tranh mùa giải"
                         : !currentSeason.end_date
                         ? "Tiến trình mùa giải hiện tại"
                         : countdown.ended
@@ -639,12 +659,14 @@ export default function SeasonTabSection() {
                         : "Thời gian còn lại của mùa giải"}
                     </span>
 
-                    {currentSeason.status !== "CLOSED" && currentSeason.end_date && !countdown.ended && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] font-black uppercase tracking-wider">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
-                        Đếm ngược
-                      </span>
-                    )}
+                    {currentSeason.status !== "CLOSED" &&
+                      ((isUnactivatedSeason && currentSeason.start_date && !countdown.ended) ||
+                        (!isUnactivatedSeason && currentSeason.end_date && !countdown.ended)) && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] font-black uppercase tracking-wider">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
+                          {isUnactivatedSeason ? "Sắp khởi tranh" : "Đếm ngược"}
+                        </span>
+                      )}
                   </div>
 
                   {currentSeason.status === "CLOSED" ? (
@@ -656,7 +678,18 @@ export default function SeasonTabSection() {
                         Danh hiệu Vinh danh và phần thưởng mùa giải đã được lưu trữ chính thức.
                       </p>
                     </div>
-                  ) : !currentSeason.end_date ? (
+                  ) : isUnactivatedSeason && (!currentSeason.start_date || countdown.ended) ? (
+                    <div className="py-3.5 text-center space-y-1 rounded-xl bg-white/12 backdrop-blur-xs border border-white/20 px-3">
+                      <div className="text-lg sm:text-xl font-black text-amber-300 uppercase tracking-wide">
+                        Sắp Khởi Tranh
+                      </div>
+                      <p className="text-xs text-purple-100/85">
+                        {currentSeason.start_date
+                          ? `Dự kiến khởi tranh từ ${formatVnDate(currentSeason.start_date)} — Chờ Ban Quản Trị kích hoạt`
+                          : "Đang chờ Ban Quản Trị công bố lịch khởi tranh"}
+                      </p>
+                    </div>
+                  ) : !isUnactivatedSeason && !currentSeason.end_date ? (
                     <div className="py-3.5 text-center space-y-1 rounded-xl bg-white/12 backdrop-blur-xs border border-white/20 px-3">
                       <div className="text-lg sm:text-xl font-black text-amber-300 uppercase tracking-wide">
                         Đang Tranh Hạng Trực Tuyến

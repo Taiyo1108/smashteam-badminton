@@ -63,10 +63,10 @@ const parseSeasonId = (raw) => {
 // PUBLIC & MEMBER ROUTES: /api/seasons
 // =========================================================================
 
-// GET /api/seasons - Danh sách tất cả các mùa giải
+// GET /api/seasons - Danh sách các mùa giải đang được HIỂN THỊ công khai
 publicRouter.get('/', async (req, res) => {
   try {
-    const seasons = await seasonService.listSeasons();
+    const seasons = await seasonService.listSeasons({ onlyVisible: true });
     res.json({ seasons });
   } catch (err) {
     handleRouteError(res, err, 'Không thể tải danh sách mùa giải.');
@@ -83,12 +83,14 @@ publicRouter.get('/current', async (req, res) => {
   }
 });
 
-// GET /api/seasons/:id - Chi tiết một mùa giải
+// GET /api/seasons/:id - Chi tiết một mùa giải công khai
 publicRouter.get('/:id', async (req, res) => {
   try {
     const seasonId = parseSeasonId(req.params.id);
     const season = await seasonService.getSeasonById(seasonId);
-    if (!season) return res.status(404).json({ error: 'Không tìm thấy mùa giải.' });
+    if (!season || season.is_visible === false) {
+      return res.status(404).json({ error: 'Không tìm thấy mùa giải.' });
+    }
     res.json({ season });
   } catch (err) {
     handleRouteError(res, err);
@@ -378,6 +380,18 @@ adminRouter.patch('/:id', async (req, res) => {
     res.json({ season });
   } catch (err) {
     handleRouteError(res, err);
+  }
+});
+
+// POST /api/admin/seasons/:id/visibility - Ẩn / Hiện mùa giải trên trang công khai
+adminRouter.post('/:id/visibility', async (req, res) => {
+  try {
+    const seasonId = parseSeasonId(req.params.id);
+    const isVisible = Boolean(req.body?.is_visible);
+    const season = await seasonService.toggleSeasonVisibility(seasonId, isVisible, req.user.id);
+    res.json({ success: true, season });
+  } catch (err) {
+    handleRouteError(res, err, 'Không thể cập nhật trạng thái ẩn/hiện mùa giải.');
   }
 });
 
