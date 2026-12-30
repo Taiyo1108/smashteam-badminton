@@ -14,6 +14,7 @@ import { useState, useEffect } from "react";
 import { API_URL } from "@/app/config";
 import AvatarWithFrame from "@/app/components/AvatarWithFrame";
 import RankingHubSection from "@/app/components/ranking/RankingHubSection";
+import SeasonTabSection from "@/app/components/seasons/SeasonTabSection";
 import FeaturedEventCountdown from "@/app/components/FeaturedEventCountdown";
 import { getRankName, getRankBadgeClass, getShortName } from "@/app/utils/rank";
 import ClubStats from "@/app/components/recruitment/ClubStats";
@@ -60,10 +61,10 @@ function parseJsonSetting<T>(value: unknown, fallback: T): T {
 export default function Home() {
   const router = useRouter();
 
-  // Active section tab: "intro" | "leaderboard" | "schedule" | "media"
-  const [activeTab, setActiveTab] = useState<"intro" | "leaderboard" | "schedule" | "media">("intro");
+  // Active section tab: "intro" | "leaderboard" | "schedule" | "seasons" | "media"
+  const [activeTab, setActiveTab] = useState<"intro" | "leaderboard" | "schedule" | "seasons" | "media">("intro");
 
-  // Hỗ trợ mở thẳng tab Lịch đánh kèm buổi đánh cụ thể qua URL /?tab=schedule&session=<id>
+  // Hỗ trợ mở thẳng tab Mùa giải / Lịch đánh kèm session qua URL /?tab=schedule&session=<id>
   const [requestedSessionId, setRequestedSessionId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -75,6 +76,7 @@ export default function Home() {
       tabParam === "intro" ||
       tabParam === "leaderboard" ||
       tabParam === "schedule" ||
+      tabParam === "seasons" ||
       tabParam === "media"
     ) {
       setActiveTab(tabParam);
@@ -91,6 +93,7 @@ export default function Home() {
         setActiveTab("schedule");
         setScheduleViewMode("upcoming");
         setRequestedSessionId(sid);
+        window.scrollTo({ top: 320, behavior: "smooth" });
       }
     };
     const handleRefreshSessionsEvent = () => {
@@ -104,11 +107,12 @@ export default function Home() {
     };
   }, []);
 
-  // Cấu hình các tab điều hướng trang chủ (dùng chung cho desktop + mobile)
+  // Cấu hình các tab điều hướng trang chủ (dùng chung cho desktop + mobile) — Mùa giải nằm giữa Lịch đánh & Hoạt động
   const homeTabs = [
     { id: "intro", label: "Giới thiệu", shortLabel: "Giới thiệu", icon: Sparkles },
     { id: "leaderboard", label: "Bảng xếp hạng", shortLabel: "Xếp hạng", icon: Trophy },
     { id: "schedule", label: "Lịch đánh", shortLabel: "Lịch đánh", icon: Calendar },
+    { id: "seasons", label: "Mùa giải", shortLabel: "Mùa giải", icon: Award },
     { id: "media", label: "Hoạt động", shortLabel: "Hoạt động", icon: ImageIcon },
   ] as const;
 
@@ -1229,7 +1233,23 @@ export default function Home() {
         )}
 
         {/* ========================================================================= */}
-        {/* TAB 4: HOẠT ĐỘNG (MEDIA FEED — ẢNH & VIDEO CLB)                            */}
+        {/* TAB 4: MÙA GIẢI (SEASON CENTER: HALL OF FAME, BXH MÙA, PHẦN THƯỞNG, GALLERY) */}
+        {/* ========================================================================= */}
+        {activeTab === "seasons" && (
+          <motion.div
+            key="tab-seasons"
+            initial={{ opacity: 0, y: 15 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -15 }}
+            transition={{ duration: 0.3 }}
+            className="max-w-6xl mx-auto px-4 sm:px-6 py-8 w-full"
+          >
+            <SeasonTabSection />
+          </motion.div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB 5: HOẠT ĐỘNG (MEDIA FEED — ẢNH & VIDEO CLB)                            */}
         {/* ========================================================================= */}
         {activeTab === "media" && (
           <motion.div

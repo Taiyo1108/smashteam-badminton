@@ -461,6 +461,24 @@ router.get('/stats', authenticateToken, isAdmin, async (req, res) => {
   }
 });
 
+// GET /api/users/me/season-summary - Tóm tắt mùa giải hiện tại của thành viên đang đăng nhập
+router.get('/me/season-summary', authenticateToken, async (req, res) => {
+  try {
+    const seasonService = require('../services/seasonService');
+    const current = await seasonService.getCurrentSeasonOverview();
+    const targetSeason = current?.activeSeason || current?.seasons?.[0] || null;
+    if (!targetSeason) {
+      return res.json({ season: null, summary: null });
+    }
+    const summary = await seasonService.getSeasonCenterSummary(targetSeason.id, req.user.id);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(summary);
+  } catch (error) {
+    console.error('Error fetching user season summary:', error);
+    res.status(500).json({ error: error.message || 'Không thể tải tóm tắt mùa giải.' });
+  }
+});
+
 // DELETE /api/users/:id - Xóa hoặc Lưu trữ (Archive) tài khoản an toàn (Requires Admin)
 router.delete('/:id', authenticateToken, isAdmin, async (req, res) => {
   try {

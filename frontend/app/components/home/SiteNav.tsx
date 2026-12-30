@@ -7,6 +7,7 @@ import { ArrowUpRight } from "lucide-react";
 
 const NAV_LINKS = [
   { href: "#rankings", label: "Bảng xếp hạng" },
+  { href: "/seasons", label: "Mùa giải" },
   { href: "#media", label: "Hoạt động" },
   { href: "#about", label: "Về chúng tôi" },
   { href: "#faq", label: "FAQ" },
@@ -48,11 +49,17 @@ function SiteNav() {
           <span className="font-bold text-[17px] tracking-tight">SmashTeam</span>
         </a>
         <div className="hidden md:flex items-center gap-8 text-[15px] font-medium text-black/70">
-          {NAV_LINKS.map((l) => (
-            <a key={l.href} href={l.href} className="hover:text-black transition-colors">
-              {l.label}
-            </a>
-          ))}
+          {NAV_LINKS.map((l) =>
+            l.href.startsWith("/") ? (
+              <Link key={l.href} href={l.href} className="hover:text-black transition-colors font-semibold text-[#E53935]">
+                {l.label}
+              </Link>
+            ) : (
+              <a key={l.href} href={l.href} className="hover:text-black transition-colors">
+                {l.label}
+              </a>
+            )
+          )}
         </div>
         <div className="flex items-center gap-2 min-h-10 min-w-[140px] justify-end">
           {!auth ? (

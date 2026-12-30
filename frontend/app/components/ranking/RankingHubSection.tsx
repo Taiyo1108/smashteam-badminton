@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { Trophy, HelpCircle, Calendar, RefreshCw, Users, ShieldCheck, Clock } from "lucide-react";
+import Link from "next/link";
+import { Trophy, HelpCircle, Calendar, RefreshCw, Users, ShieldCheck, Clock, Sparkles } from "lucide-react";
 import { API_URL } from "@/app/config";
 import { RankingHubResponse, RankedPlayer, RankedUser } from "./types";
 import PlayerSpotlightBar from "./PlayerSpotlightBar";
@@ -94,6 +95,14 @@ export default function RankingHubSection() {
               <HelpCircle className="w-3 h-3 text-purple-600" />
               <span>Quy tắc ELO</span>
             </button>
+
+            <Link
+              href="/?tab=seasons"
+              className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full bg-gradient-to-r from-primary to-smash-violet text-white hover:opacity-90 text-[11px] font-bold transition-all shadow-sm"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Xem Mùa giải &amp; Vinh danh</span>
+            </Link>
           </div>
 
           <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">

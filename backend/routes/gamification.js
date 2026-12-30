@@ -416,12 +416,22 @@ router.post('/quests/:id/claim', requireOfficialMember, async (req, res) => {
       );
     }
 
-    // 4. Cộng XP & Xu
+    // 4. Cộng XP & Xu + ghi sổ coin_transactions
     const levelUpInfo = await addXpToUser(userId, quest.xp_reward, client);
-    await client.query(
-      'UPDATE users SET smash_coins = smash_coins + $1 WHERE id = $2',
+    const updatedCoinRes = await client.query(
+      'UPDATE users SET smash_coins = smash_coins + $1 WHERE id = $2 RETURNING smash_coins',
       [quest.coin_reward, userId]
     );
+    if (Number(quest.coin_reward) > 0) {
+      const { recordCoinTransaction } = require('../utils/coinLedger');
+      await recordCoinTransaction(client, {
+        userId,
+        amount: Number(quest.coin_reward),
+        balanceAfter: updatedCoinRes.rows[0]?.smash_coins,
+        source: 'QUEST_REWARD',
+        reason: `Hoàn thành nhiệm vụ: ${quest.title}`
+      });
+    }
 
     await client.query('COMMIT');
     res.json({
@@ -480,7 +490,7 @@ router.get('/inventory', async (req, res) => {
       `SELECT ui.id, ui.item_type, ui.item_name, ui.item_value, ui.is_equipped, ui.acquired_at, 
               ui.coupon_code, ui.status, ui.redeemed_at, ui.expires_at,
               ui.activated_at, ui.consumed_at, ui.consumed_match_id,
-              COALESCE(si.image_url, CASE 
+              COALESCE(ui.image_url, si.image_url, CASE 
                 WHEN ui.item_type = 'hope_star' OR ui.item_name ILIKE '%ngôi sao hy vọng%' 
                   THEN (SELECT image_url FROM shop_items WHERE name ILIKE '%ngôi sao hy vọng%' LIMIT 1)
                 WHEN ui.item_type IN ('shield', 'streak_shield') OR ui.item_name ILIKE '%khiên%' 

@@ -1128,6 +1128,31 @@ export default function ProfilePage() {
             onOpenShareModal={() => setIsShareModalOpen(true)}
             onOpenReputationModal={() => setIsReputationModalOpen(true)}
           />
+
+          {/* SEASON CENTER & RECAP SHORTCUT */}
+          <Link
+            href="/?tab=seasons"
+            className="block rounded-2xl bg-gradient-to-r from-purple-50 via-white to-purple-50 border border-purple-200 p-4 shadow-sm hover:shadow-md hover:border-primary/60 transition-all group"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-smash-violet flex items-center justify-center text-white shadow-sm shrink-0">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-xs font-black uppercase tracking-wider text-primary">
+                    Mùa Giải &amp; Vinh Danh
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Xem Hall of Fame, BXH mùa, phần thưởng &amp; Recap Gallery
+                  </div>
+                </div>
+              </div>
+              <span className="text-xs font-black text-white bg-primary group-hover:bg-purple-700 px-3 py-1.5 rounded-xl shrink-0 transition-colors">
+                Mở →
+              </span>
+            </div>
+          </Link>
         </div>
 
         {/* RIGHT COLUMN: RSVP & Match History */}

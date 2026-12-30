@@ -5,7 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import {
   LayoutDashboard, Users, Swords, LogOut, Loader2, Menu, X,
-  Image as ImageIcon, Calendar, Sparkles, ShoppingBag, Home, Trophy, Mail
+  Image as ImageIcon, Calendar, Sparkles, ShoppingBag, Home, Trophy, Mail, Flag
 } from "lucide-react";
 import { isTokenExpired, redirectToLogin, clearAuthSession } from "@/app/utils/auth";
 import NotificationBell from "@/app/components/notifications/NotificationBell";
@@ -55,6 +55,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const navItems = [
     { name: "Tổng quan", href: "/admin", icon: LayoutDashboard },
+    { name: "Quản lý Mùa giải", href: "/admin/seasons", icon: Flag },
     { name: "Cập nhật kết quả", href: "/admin/matches", icon: Swords },
     { name: "Nhân sự & Thành viên", href: "/admin/personnel", icon: Users },
     { name: "Quản lý Buổi tập", href: "/admin/sessions", icon: Calendar },

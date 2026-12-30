@@ -18,6 +18,7 @@ const eventRoutes = require('./routes/events');
 const emailRoutes = require('./routes/emails');
 const rankingRoutes = require('./routes/ranking');
 const announcementRoutes = require('./routes/announcements');
+const seasonRoutes = require('./routes/seasons');
 const invitationRoutes = require('./routes/invitations');
 
 const path = require('path');
@@ -126,6 +127,8 @@ app.use('/api/admin/emails', emailRoutes);
 app.use('/api/ranking', rankingRoutes);
 app.use('/api/announcements', announcementRoutes.publicRouter);
 app.use('/api/admin/announcements', announcementRoutes.adminRouter);
+app.use('/api/seasons', seasonRoutes.publicRouter);
+app.use('/api/admin/seasons', seasonRoutes.adminRouter);
 app.use('/api', invitationRoutes);
 
 // Base route

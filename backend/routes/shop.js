@@ -181,11 +181,19 @@ router.post('/buy', authenticateToken, requireOfficialMember, async (req, res) =
       return res.status(400).json({ error: 'Sản phẩm này đã hết hàng trong kho.' });
     }
 
-    // 7. Thực hiện trừ xu
-    await client.query(
-      `UPDATE users SET smash_coins = smash_coins - $1 WHERE id = $2`,
+    // 7. Thực hiện trừ xu & ghi sổ coin_transactions
+    const updatedUserCoinRes = await client.query(
+      `UPDATE users SET smash_coins = smash_coins - $1 WHERE id = $2 RETURNING smash_coins`,
       [item.coin_price, userId]
     );
+    const { recordCoinTransaction } = require('../utils/coinLedger');
+    await recordCoinTransaction(client, {
+      userId,
+      amount: -Number(item.coin_price),
+      balanceAfter: updatedUserCoinRes.rows[0]?.smash_coins,
+      source: 'SHOP_PURCHASE',
+      reason: `Mua vật phẩm: ${item.name}`
+    });
 
     // 8. Trừ tồn kho nếu là quà vật lý
     if (item.item_type === 'physical') {
@@ -335,13 +343,22 @@ router.put('/redemptions/:id/deliver', authenticateToken, isAdmin, async (req, r
       return res.status(400).json({ error: 'Yêu cầu đổi quà này đã được xác nhận trao trước đó!' });
     }
 
-    // 3. Cập nhật trạng thái
+    // 3. Cập nhật trạng thái kho đồ & đồng bộ trạng thái trao quà mùa giải (nếu vật phẩm này là quà mùa giải)
     await client.query(
       `UPDATE user_inventory
        SET status = 'redeemed', redeemed_at = NOW()
        WHERE id = $1`,
       [redemptionId]
     );
+
+    if (redemption.season_claim_id) {
+      await client.query(
+        `UPDATE season_reward_claims
+         SET status = 'DELIVERED', delivered_at = NOW(), delivered_by = $1::uuid, updated_at = NOW()
+         WHERE id = $2::uuid`,
+        [adminId, redemption.season_claim_id]
+      );
+    }
 
     // Fetch thông tin Admin phục vụ ghi log
     const adminRes = await client.query('SELECT full_name FROM users WHERE id = $1', [adminId]);
@@ -434,10 +451,18 @@ router.post('/mystery-box', authenticateToken, requireOfficialMember, async (req
       rewardName = `${coinsAwarded} Smash Coins`;
       rewardValue = coinsAwarded.toString();
       
-      await client.query(
-        `UPDATE users SET smash_coins = smash_coins + $1 WHERE id = $2`,
+      const updatedChestCoinRes = await client.query(
+        `UPDATE users SET smash_coins = smash_coins + $1 WHERE id = $2 RETURNING smash_coins`,
         [coinsAwarded, userId]
       );
+      const { recordCoinTransaction } = require('../utils/coinLedger');
+      await recordCoinTransaction(client, {
+        userId,
+        amount: Number(coinsAwarded),
+        balanceAfter: updatedChestCoinRes.rows[0]?.smash_coins,
+        source: 'MYSTERY_CHEST',
+        reason: `Mở Rương Bí Ẩn nhận ${coinsAwarded} Smash Coins`
+      });
     } else {
       // 15% -> Streak Shield (Khiên Hộ Mệnh - mỗi lần mở nhận tối đa 1 khiên, thời hạn sử dụng 1 tuần)
       rewardType = 'streak_shield';

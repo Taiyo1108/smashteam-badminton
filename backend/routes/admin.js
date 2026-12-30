@@ -1150,15 +1150,15 @@ async function handleGenerateSessionQr(req, res) {
 // POST /api/admin/quests - Tạo nhiệm vụ mới
 router.post('/quests', async (req, res) => {
   try {
-    const { title, description, quest_type, xp_reward, coin_reward, action_type, target_count } = req.body;
+    const { title, description, quest_type, xp_reward, coin_reward, action_type, target_count, season_id, start_date, end_date } = req.body;
     if (!title || !quest_type || !xp_reward || !coin_reward || !action_type || !target_count) {
       return res.status(400).json({ error: 'Vui lòng cung cấp đầy đủ thông tin nhiệm vụ.' });
     }
 
     const result = await db.query(
-      `INSERT INTO quests (title, description, quest_type, xp_reward, coin_reward, action_type, target_count, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, true) RETURNING *`,
-      [title, description || null, quest_type, parseInt(xp_reward) || 0, parseInt(coin_reward) || 0, action_type, parseInt(target_count) || 1]
+      `INSERT INTO quests (title, description, quest_type, xp_reward, coin_reward, action_type, target_count, is_active, season_id, start_date, end_date)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $9, $10) RETURNING *`,
+      [title, description || null, quest_type, parseInt(xp_reward) || 0, parseInt(coin_reward) || 0, action_type, parseInt(target_count) || 1, season_id ? parseInt(season_id, 10) : null, start_date || null, end_date || null]
     );
 
     res.status(201).json({ success: true, quest: result.rows[0] });
@@ -1209,12 +1209,13 @@ router.put('/quests/:id/toggle', async (req, res) => {
 router.put('/quests/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { title, description, quest_type, xp_reward, coin_reward, action_type, target_count, is_active } = req.body;
+    const { title, description, quest_type, xp_reward, coin_reward, action_type, target_count, is_active, season_id, start_date, end_date } = req.body;
 
     const result = await db.query(
       `UPDATE quests
-       SET title = $1, description = $2, quest_type = $3, xp_reward = $4, coin_reward = $5, action_type = $6, target_count = $7, is_active = $8
-       WHERE id = $9
+       SET title = $1, description = $2, quest_type = $3, xp_reward = $4, coin_reward = $5, action_type = $6, target_count = $7, is_active = $8,
+           season_id = COALESCE($9, season_id), start_date = COALESCE($10, start_date), end_date = COALESCE($11, end_date)
+       WHERE id = $12
        RETURNING *`,
       [
         title,
@@ -1225,6 +1226,9 @@ router.put('/quests/:id', async (req, res) => {
         action_type,
         parseInt(target_count) || 1,
         is_active !== undefined ? is_active : true,
+        season_id !== undefined ? (season_id ? parseInt(season_id, 10) : null) : null,
+        start_date !== undefined ? (start_date || null) : null,
+        end_date !== undefined ? (end_date || null) : null,
         id
       ]
     );
@@ -1327,7 +1331,19 @@ router.post('/quests/:id/award', async (req, res) => {
         // Cộng trực tiếp XP & Xu
         const levelUp = await addXpToUser(userId, xpReward, client);
         if (coinReward > 0) {
-          await client.query('UPDATE users SET smash_coins = smash_coins + $1 WHERE id = $2', [coinReward, userId]);
+          const updatedAdminCoinRes = await client.query(
+            'UPDATE users SET smash_coins = smash_coins + $1 WHERE id = $2 RETURNING smash_coins',
+            [coinReward, userId]
+          );
+          const { recordCoinTransaction } = require('../utils/coinLedger');
+          await recordCoinTransaction(client, {
+            userId,
+            amount: coinReward,
+            balanceAfter: updatedAdminCoinRes.rows[0]?.smash_coins,
+            source: 'ADMIN_QUEST_GRANT',
+            reason: `Admin trao thưởng nhiệm vụ: ${quest.title}`,
+            adminId: req.user.id
+          });
         }
 
         // Cập nhật user_quests: is_completed = true, is_claimed = true
