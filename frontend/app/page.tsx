@@ -96,13 +96,19 @@ export default function Home() {
         window.scrollTo({ top: 320, behavior: "smooth" });
       }
     };
+    const handleOpenRecapPostEvent = () => {
+      setActiveTab("seasons");
+      window.scrollTo({ top: 320, behavior: "smooth" });
+    };
     const handleRefreshSessionsEvent = () => {
       fetchSessions();
     };
     window.addEventListener("smashteam:open-session", handleOpenSessionEvent);
+    window.addEventListener("smashteam:open-recap-post", handleOpenRecapPostEvent);
     window.addEventListener("smashteam:sessions-refresh", handleRefreshSessionsEvent);
     return () => {
       window.removeEventListener("smashteam:open-session", handleOpenSessionEvent);
+      window.removeEventListener("smashteam:open-recap-post", handleOpenRecapPostEvent);
       window.removeEventListener("smashteam:sessions-refresh", handleRefreshSessionsEvent);
     };
   }, []);

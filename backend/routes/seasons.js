@@ -83,6 +83,29 @@ publicRouter.get('/current', async (req, res) => {
   }
 });
 
+// GET /api/seasons/comment-notifications/me - Thông báo bình luận & phản hồi Recap Gallery cho chuông thông báo
+publicRouter.get('/comment-notifications/me', authenticateToken, async (req, res) => {
+  try {
+    const limit = parseInt(req.query.limit, 10) || 30;
+    const data = await seasonService.listMyCommentNotifications(req.user.id, { limit });
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.json(data);
+  } catch (err) {
+    handleRouteError(res, err, 'Không thể tải thông báo bình luận.');
+  }
+});
+
+// POST /api/seasons/comment-notifications/mark-read - Đánh dấu đã đọc thông báo bình luận Recap
+publicRouter.post('/comment-notifications/mark-read', authenticateToken, async (req, res) => {
+  try {
+    const ids = req.body?.notification_ids || req.body?.notificationIds || null;
+    const data = await seasonService.markCommentNotificationsRead(req.user.id, ids);
+    res.json(data);
+  } catch (err) {
+    handleRouteError(res, err, 'Không thể cập nhật trạng thái đã đọc.');
+  }
+});
+
 // GET /api/seasons/:id - Chi tiết một mùa giải công khai
 publicRouter.get('/:id', async (req, res) => {
   try {
@@ -193,7 +216,7 @@ publicRouter.get('/:id/gallery/:targetUserId/comments', async (req, res) => {
   }
 });
 
-// POST /api/seasons/:id/gallery/:targetUserId/comments - Gửi bình luận vào bài đăng Recap
+// POST /api/seasons/:id/gallery/:targetUserId/comments - Gửi bình luận hoặc trả lời bình luận vào bài đăng Recap
 publicRouter.post('/:id/gallery/:targetUserId/comments', authenticateToken, async (req, res) => {
   try {
     const seasonId = parseSeasonId(req.params.id);
@@ -201,7 +224,11 @@ publicRouter.post('/:id/gallery/:targetUserId/comments', authenticateToken, asyn
       seasonId,
       req.params.targetUserId,
       req.user.id,
-      req.body?.content
+      req.body?.content,
+      {
+        parentCommentId: req.body?.parent_comment_id || req.body?.parentCommentId || null,
+        replyToUserId: req.body?.reply_to_user_id || req.body?.replyToUserId || null,
+      }
     );
     res.status(201).json(data);
   } catch (err) {

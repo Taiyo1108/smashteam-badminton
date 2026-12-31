@@ -31,11 +31,30 @@ export interface Announcement {
   is_read?: boolean;
 }
 
+export interface RecapCommentNotification {
+  id: string;
+  season_id: number;
+  target_user_id: string;
+  comment_id: string;
+  notification_type: "COMMENT" | "REPLY";
+  preview_text: string;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+  actor_user_id: string;
+  actor_name: string;
+  actor_avatar: string | null;
+  target_owner_name: string;
+  season_name: string;
+}
+
 interface NotificationContextType {
   announcements: Announcement[];
   invitations: ReceivedInvitationItem[];
+  commentNotifications: RecapCommentNotification[];
   announcementUnreadCount: number;
   invitationUnreadCount: number;
+  commentUnreadCount: number;
   unreadCount: number;
   isLoading: boolean;
   activePopup: Announcement | null;
@@ -55,6 +74,7 @@ interface NotificationContextType {
   markAsRead: (id: number) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   markInvitationsViewed: (invitationIds?: string[]) => Promise<void>;
+  markCommentNotificationsRead: (notificationIds?: string[]) => Promise<void>;
   respondToInvitation: (
     invitationId: string,
     action: "ACCEPT" | "DECLINE"
@@ -130,8 +150,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [invitations, setInvitations] = useState<ReceivedInvitationItem[]>([]);
+  const [commentNotifications, setCommentNotifications] = useState<RecapCommentNotification[]>([]);
   const [announcementUnreadCount, setAnnouncementUnreadCount] = useState<number>(0);
   const [invitationUnreadCount, setInvitationUnreadCount] = useState<number>(0);
+  const [commentUnreadCount, setCommentUnreadCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   // Candidate từ server cho 2 loại popup
@@ -152,9 +174,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const temporarilyClosedInviteIdsRef = useRef<Set<string>>(new Set());
   const lastTokenRef = useRef<string | null>(null);
 
-  const unreadCount = announcementUnreadCount + invitationUnreadCount;
+  const unreadCount = announcementUnreadCount + invitationUnreadCount + commentUnreadCount;
 
-  // Tải đồng thời thông báo CLB + lời mời rủ đồng đội vào Chuông thông báo hệ thống
+  // Tải đồng thời thông báo CLB + lời mời rủ đồng đội + thông báo bình luận Recap vào Chuông thông báo hệ thống
   const fetchAllNotifications = useCallback(async () => {
     try {
       setIsLoading(true);
@@ -167,11 +189,17 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         headers["Authorization"] = `Bearer ${token}`;
       }
 
-      const [annRes, popupRes, invRes] = await Promise.all([
+      const [annRes, popupRes, invRes, cmtRes] = await Promise.all([
         fetch(`${API_URL}/api/announcements${guestQuery}`, { headers }),
         fetch(`${API_URL}/api/announcements/popup${guestQuery}`, { headers }),
         token
           ? fetch(`${API_URL}/api/sessions/invitations/me?limit=30`, {
+              headers,
+              cache: "no-store",
+            })
+          : Promise.resolve(null),
+        token
+          ? fetch(`${API_URL}/api/seasons/comment-notifications/me?limit=30`, {
               headers,
               cache: "no-store",
             })
@@ -200,6 +228,15 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       } else if (!token) {
         setInvitations([]);
         setInvitationUnreadCount(0);
+      }
+
+      if (token && cmtRes && cmtRes.ok) {
+        const cmtData = await cmtRes.json();
+        setCommentNotifications(cmtData.notifications || []);
+        setCommentUnreadCount(Number(cmtData.unread_count || 0));
+      } else if (!token) {
+        setCommentNotifications([]);
+        setCommentUnreadCount(0);
       }
     } catch (err) {
       console.error("[Notifications] Fetch error:", err);
@@ -540,6 +577,42 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     [invitations, fetchAllNotifications]
   );
 
+  const markCommentNotificationsRead = useCallback(async (notificationIds?: string[]) => {
+    const token = getAuthToken();
+    if (!token) return;
+
+    setCommentNotifications((prev) =>
+      prev.map((item) => {
+        if (!notificationIds || notificationIds.includes(item.id)) {
+          return { ...item, is_read: true };
+        }
+        return item;
+      })
+    );
+    if (!notificationIds) {
+      setCommentUnreadCount(0);
+    } else {
+      setCommentUnreadCount((prev) => Math.max(0, prev - notificationIds.length));
+    }
+
+    try {
+      const res = await fetch(`${API_URL}/api/seasons/comment-notifications/mark-read`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(notificationIds ? { notification_ids: notificationIds } : {}),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        if (typeof d.unread_count === "number") {
+          setCommentUnreadCount(d.unread_count);
+        }
+      }
+    } catch {}
+  }, []);
+
   const markAllAsRead = useCallback(async () => {
     const token = getAuthToken();
     setAnnouncements((prev) => prev.map((item) => ({ ...item, is_read: true })));
@@ -547,6 +620,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
     if (token && invitationUnreadCount > 0) {
       markInvitationsViewed();
+    }
+    if (token && commentUnreadCount > 0) {
+      markCommentNotificationsRead();
     }
 
     try {
@@ -565,7 +641,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     } catch {
       fetchAllNotifications();
     }
-  }, [fetchAllNotifications, invitationUnreadCount, markInvitationsViewed]);
+  }, [fetchAllNotifications, invitationUnreadCount, markInvitationsViewed, commentUnreadCount, markCommentNotificationsRead]);
 
   const openDrawer = () => setIsDrawerOpen(true);
   const closeDrawer = () => setIsDrawerOpen(false);
@@ -584,8 +660,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       value={{
         announcements,
         invitations,
+        commentNotifications,
         announcementUnreadCount,
         invitationUnreadCount,
+        commentUnreadCount,
         unreadCount,
         isLoading,
         activePopup,
@@ -605,6 +683,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         markAsRead,
         markAllAsRead,
         markInvitationsViewed,
+        markCommentNotificationsRead,
         respondToInvitation,
         refreshNotifications,
       }}

@@ -8,7 +8,7 @@ import {
   Trophy, Calendar, Clock, Sparkles, Award, Gift,
   Users, CheckCircle2, Lock, Crown, Shield,
   Loader2, Play, Info, Heart,
-  MessageCircle, Send, X, Trash2
+  MessageCircle, Send, X, CornerDownRight
 } from "lucide-react";
 import { API_URL } from "@/app/config";
 import {
@@ -117,6 +117,16 @@ export default function SeasonTabSection() {
   const [loadingComments, setLoadingComments] = useState(false);
   const [commentInput, setCommentInput] = useState("");
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<{
+    rootCommentId: string;
+    replyToUserId: string;
+    replyToName: string;
+  } | null>(null);
+  const [pendingOpenPost, setPendingOpenPost] = useState<{
+    seasonId: number;
+    targetUserId: string;
+  } | null>(null);
+  const commentInputRef = useRef<HTMLInputElement | null>(null);
 
   // Heart burst animation + batched multi-heart queue
   const [heartBursts, setHeartBursts] = useState<Record<string, number>>({});
@@ -382,16 +392,18 @@ export default function SeasonTabSection() {
     }, 350);
   };
 
-  // Mở popup chi tiết bài đăng Recap Gallery để đọc & viết bình luận
-  const handleOpenGalleryPost = async (item: any) => {
+  // Mở popup chi tiết bài đăng Recap Gallery để đọc & viết bình luận (hỗ trợ trả lời dạng Facebook)
+  const handleOpenGalleryPost = useCallback(async (item: any, overrideSeasonId?: number) => {
+    const sid = overrideSeasonId ?? selectedSeasonId;
     setSelectedGalleryPost(item);
     setPostComments([]);
     setCommentInput("");
-    if (!selectedSeasonId) return;
+    setReplyTarget(null);
+    if (!sid) return;
     setLoadingComments(true);
     try {
       const res = await fetch(
-        `${API_URL}/api/seasons/${selectedSeasonId}/gallery/${item.user_id}/comments`,
+        `${API_URL}/api/seasons/${sid}/gallery/${item.user_id}/comments`,
         { cache: "no-store" }
       );
       if (res.ok) {
@@ -403,7 +415,68 @@ export default function SeasonTabSection() {
     } finally {
       setLoadingComments(false);
     }
-  };
+  }, [selectedSeasonId]);
+
+  // Đọc URL params hoặc custom event từ Chuông thông báo để mở thẳng bài đăng Recap được bình luận/trả lời
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const subtab = params.get("subtab");
+    const qSeasonId = Number(params.get("seasonId") || 0);
+    const qPostUserId = params.get("postUserId");
+    if (subtab === "gallery") {
+      setActiveTab("gallery");
+    }
+    if (qSeasonId > 0 && qPostUserId) {
+      setSelectedSeasonId(qSeasonId);
+      setActiveTab("gallery");
+      setPendingOpenPost({ seasonId: qSeasonId, targetUserId: qPostUserId });
+    } else {
+      try {
+        const stored = sessionStorage.getItem("smashteam_pending_recap_post");
+        if (stored) {
+          sessionStorage.removeItem("smashteam_pending_recap_post");
+          const parsed = JSON.parse(stored);
+          if (parsed?.seasonId && parsed?.targetUserId) {
+            setSelectedSeasonId(Number(parsed.seasonId));
+            setActiveTab("gallery");
+            setPendingOpenPost({
+              seasonId: Number(parsed.seasonId),
+              targetUserId: String(parsed.targetUserId),
+            });
+          }
+        }
+      } catch {}
+    }
+
+    const handleOpenRecapPostEvent = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.seasonId && detail?.targetUserId) {
+        setSelectedSeasonId(Number(detail.seasonId));
+        setActiveTab("gallery");
+        setPendingOpenPost({
+          seasonId: Number(detail.seasonId),
+          targetUserId: String(detail.targetUserId),
+        });
+      }
+    };
+    window.addEventListener("smashteam:open-recap-post", handleOpenRecapPostEvent);
+    return () => {
+      window.removeEventListener("smashteam:open-recap-post", handleOpenRecapPostEvent);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pendingOpenPost || !galleryData?.items?.length) return;
+    if (selectedSeasonId !== pendingOpenPost.seasonId) return;
+    const match = galleryData.items.find(
+      (it: any) => String(it.user_id) === String(pendingOpenPost.targetUserId)
+    );
+    if (match) {
+      handleOpenGalleryPost(match, pendingOpenPost.seasonId);
+      setPendingOpenPost(null);
+    }
+  }, [pendingOpenPost, galleryData, selectedSeasonId, handleOpenGalleryPost]);
 
   const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -418,7 +491,11 @@ export default function SeasonTabSection() {
             "Content-Type": "application/json",
             ...getAuthHeaders(),
           },
-          body: JSON.stringify({ content: commentInput.trim() }),
+          body: JSON.stringify({
+            content: commentInput.trim(),
+            parent_comment_id: replyTarget?.rootCommentId || null,
+            reply_to_user_id: replyTarget?.replyToUserId || null,
+          }),
         }
       );
       const d = await res.json();
@@ -427,6 +504,7 @@ export default function SeasonTabSection() {
       } else {
         setPostComments((prev) => [...prev, d.comment]);
         setCommentInput("");
+        setReplyTarget(null);
         const nextCount = d.comments_count ?? postComments.length + 1;
         setSelectedGalleryPost((prev: any) =>
           prev ? { ...prev, comments_count: nextCount } : prev
@@ -450,36 +528,30 @@ export default function SeasonTabSection() {
     }
   };
 
-  const handleDeleteComment = async (commentId: string) => {
-    if (!selectedSeasonId || !selectedGalleryPost) return;
-    try {
-      const res = await fetch(
-        `${API_URL}/api/seasons/${selectedSeasonId}/gallery/comments/${commentId}`,
-        {
-          method: "DELETE",
-          headers: getAuthHeaders(),
-        }
-      );
-      if (res.ok) {
-        const d = await res.json();
-        setPostComments((prev) => prev.filter((c) => c.id !== commentId));
-        const nextCount = d.comments_count ?? Math.max(0, postComments.length - 1);
-        setSelectedGalleryPost((prev: any) =>
-          prev ? { ...prev, comments_count: nextCount } : prev
-        );
-        setGalleryData((prev: any) => {
-          if (!prev?.items) return prev;
-          return {
-            ...prev,
-            items: prev.items.map((it: any) =>
-              it.user_id === selectedGalleryPost.user_id
-                ? { ...it, comments_count: nextCount }
-                : it
-            ),
-          };
-        });
+  // Nhóm bình luận thành cây 2 cấp giống Facebook (bình luận gốc + danh sách trả lời)
+  const threadedComments = useMemo(() => {
+    const roots: SeasonRecapCommentItem[] = [];
+    const repliesMap: Record<string, SeasonRecapCommentItem[]> = {};
+    for (const c of postComments) {
+      if (!c.parent_comment_id) {
+        roots.push(c);
+      } else {
+        if (!repliesMap[c.parent_comment_id]) repliesMap[c.parent_comment_id] = [];
+        repliesMap[c.parent_comment_id].push(c);
       }
-    } catch (_) {}
+    }
+    return { roots, repliesMap };
+  }, [postComments]);
+
+  const handleStartReply = (rootCommentId: string, replyToUserId: string, replyToName: string) => {
+    if (!viewerInfo.loggedIn) {
+      showToast("error", "Vui lòng đăng nhập để trả lời bình luận.");
+      return;
+    }
+    setReplyTarget({ rootCommentId, replyToUserId, replyToName });
+    setTimeout(() => {
+      commentInputRef.current?.focus();
+    }, 30);
   };
 
   const handleClaimReward = async (rewardId: string) => {
@@ -1629,30 +1701,30 @@ export default function SeasonTabSection() {
                       Chưa có bình luận nào. Hãy là người đầu tiên gửi lời chúc mừng!
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
-                      {postComments.map((c) => {
-                        const canDelete =
-                          viewerInfo.role === "admin" ||
-                          viewerInfo.userId === c.author_user_id ||
-                          viewerInfo.userId === c.target_user_id;
+                    <div className="space-y-3">
+                      {threadedComments.roots.map((c) => {
+                        const replies = threadedComments.repliesMap[c.id] || [];
                         return (
-                          <div
-                            key={c.id}
-                            className="rounded-2xl bg-slate-50 border border-slate-100 p-3.5 flex items-start gap-3"
-                          >
-                            <PlayerAvatar
-                              url={c.author_avatar}
-                              name={c.author_name}
-                              className="w-8 h-8"
-                              textClass="text-[11px]"
-                            />
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-black text-secondary">
-                                  {c.author_name}
-                                </span>
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[10px] text-slate-400">
+                          <div key={c.id} className="space-y-2">
+                            {/* Bình luận gốc (không thể gỡ sau khi đăng) */}
+                            <div className="flex items-start gap-2.5">
+                              <PlayerAvatar
+                                url={c.author_avatar}
+                                name={c.author_name}
+                                className="w-8 h-8 mt-0.5"
+                                textClass="text-[11px]"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="rounded-2xl bg-slate-100/90 px-3.5 py-2.5 inline-block max-w-full">
+                                  <div className="text-xs font-black text-secondary leading-tight">
+                                    {c.author_name}
+                                  </div>
+                                  <p className="text-xs sm:text-sm text-slate-700 mt-0.5 break-words leading-relaxed">
+                                    {c.content}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-3 mt-1 pl-2 text-[11px] text-slate-400">
+                                  <span>
                                     {new Date(c.created_at).toLocaleString("vi-VN", {
                                       day: "2-digit",
                                       month: "2-digit",
@@ -1660,22 +1732,66 @@ export default function SeasonTabSection() {
                                       minute: "2-digit",
                                     })}
                                   </span>
-                                  {canDelete && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteComment(c.id)}
-                                      className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                                      title="Xóa bình luận"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartReply(c.id, c.author_user_id, c.author_name)}
+                                    className="font-extrabold text-slate-500 hover:text-primary transition-colors cursor-pointer"
+                                  >
+                                    Trả lời
+                                  </button>
                                 </div>
                               </div>
-                              <p className="text-xs sm:text-sm text-slate-700 mt-1 break-words leading-relaxed">
-                                {c.content}
-                              </p>
                             </div>
+
+                            {/* Các phản hồi (Replies) lồng dưới bình luận gốc dạng Facebook */}
+                            {replies.length > 0 && (
+                              <div className="ml-8 pl-3 border-l-2 border-purple-100 space-y-2">
+                                {replies.map((rep) => (
+                                  <div key={rep.id} className="flex items-start gap-2">
+                                    <PlayerAvatar
+                                      url={rep.author_avatar}
+                                      name={rep.author_name}
+                                      className="w-6 h-6 mt-0.5"
+                                      textClass="text-[9px]"
+                                    />
+                                    <div className="flex-1 min-w-0">
+                                      <div className="rounded-2xl bg-purple-50/70 border border-purple-100/80 px-3 py-2 inline-block max-w-full">
+                                        <div className="text-[11.5px] font-black text-secondary leading-tight">
+                                          {rep.author_name}
+                                        </div>
+                                        <p className="text-xs text-slate-700 mt-0.5 break-words leading-relaxed">
+                                          {rep.reply_to_name && (
+                                            <span className="font-extrabold text-primary mr-1">
+                                              @{rep.reply_to_name}
+                                            </span>
+                                          )}
+                                          {rep.content}
+                                        </p>
+                                      </div>
+                                      <div className="flex items-center gap-3 mt-0.5 pl-2 text-[10.5px] text-slate-400">
+                                        <span>
+                                          {new Date(rep.created_at).toLocaleString("vi-VN", {
+                                            day: "2-digit",
+                                            month: "2-digit",
+                                            hour: "2-digit",
+                                            minute: "2-digit",
+                                          })}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleStartReply(c.id, rep.author_user_id, rep.author_name)
+                                          }
+                                          className="font-extrabold text-slate-500 hover:text-primary transition-colors cursor-pointer"
+                                        >
+                                          Trả lời
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -1685,30 +1801,53 @@ export default function SeasonTabSection() {
               </div>
 
               {/* Comment Input Footer */}
-              <div className="p-4 border-t border-slate-100 bg-slate-50/70">
+              <div className="p-4 border-t border-slate-100 bg-slate-50/70 space-y-2">
                 {viewerInfo.loggedIn ? (
-                  <form onSubmit={handleSubmitComment} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      maxLength={600}
-                      value={commentInput}
-                      onChange={(e) => setCommentInput(e.target.value)}
-                      placeholder={`Viết bình luận cho ${selectedGalleryPost.full_name}...`}
-                      className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-secondary placeholder:text-slate-400 focus:outline-none focus:border-primary"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!commentInput.trim() || submittingComment}
-                      className="px-4 py-2.5 rounded-xl bg-primary hover:bg-purple-700 disabled:opacity-40 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      {submittingComment ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Send className="w-4 h-4" />
-                      )}
-                      Gửi
-                    </button>
-                  </form>
+                  <>
+                    {replyTarget && (
+                      <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-purple-50 border border-purple-200 text-xs text-primary">
+                        <span className="inline-flex items-center gap-1.5 font-bold truncate">
+                          <CornerDownRight className="w-3.5 h-3.5 shrink-0" />
+                          Đang trả lời <strong className="font-black">@{replyTarget.replyToName}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReplyTarget(null)}
+                          className="p-0.5 rounded-full hover:bg-purple-200/70 text-primary cursor-pointer"
+                          title="Hủy trả lời"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    <form onSubmit={handleSubmitComment} className="flex items-center gap-2">
+                      <input
+                        ref={commentInputRef}
+                        type="text"
+                        maxLength={600}
+                        value={commentInput}
+                        onChange={(e) => setCommentInput(e.target.value)}
+                        placeholder={
+                          replyTarget
+                            ? `Viết phản hồi cho @${replyTarget.replyToName}...`
+                            : `Viết bình luận cho ${selectedGalleryPost.full_name}...`
+                        }
+                        className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-secondary placeholder:text-slate-400 focus:outline-none focus:border-primary"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!commentInput.trim() || submittingComment}
+                        className="px-4 py-2.5 rounded-xl bg-primary hover:bg-purple-700 disabled:opacity-40 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        {submittingComment ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Send className="w-4 h-4" />
+                        )}
+                        Gửi
+                      </button>
+                    </form>
+                  </>
                 ) : (
                   <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
                     <span>Đăng nhập để gửi bình luận chúc mừng đồng đội.</span>

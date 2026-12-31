@@ -2797,10 +2797,13 @@ async function listGalleryComments(seasonId, targetUserId) {
   }
 
   const res = await db.query(
-    `SELECT c.id, c.season_id, c.target_user_id, c.author_user_id, c.content, c.created_at,
-            u.full_name AS author_name, u.nickname AS author_nickname, u.avatar_url AS author_avatar, u.role AS author_role
+    `SELECT c.id, c.season_id, c.target_user_id, c.author_user_id,
+            c.parent_comment_id, c.reply_to_user_id, c.content, c.created_at,
+            u.full_name AS author_name, u.nickname AS author_nickname, u.avatar_url AS author_avatar, u.role AS author_role,
+            ru.full_name AS reply_to_name
      FROM season_recap_comments c
      JOIN users u ON c.author_user_id = u.id
+     LEFT JOIN users ru ON c.reply_to_user_id = ru.id
      WHERE c.season_id = $1 AND c.target_user_id = $2::uuid
      ORDER BY c.created_at ASC`,
     [seasonId, targetUserId]
@@ -2814,9 +2817,10 @@ async function listGalleryComments(seasonId, targetUserId) {
 }
 
 /**
- * Thêm bình luận mới vào bài đăng Recap trên Gallery
+ * Thêm bình luận hoặc trả lời bình luận dạng Facebook vào bài đăng Recap trên Gallery
+ * Tự động tạo thông báo gửi về chuông của chủ bài Recap và/hoặc người được rep bình luận
  */
-async function addGalleryComment(seasonId, targetUserId, authorUserId, rawContent) {
+async function addGalleryComment(seasonId, targetUserId, authorUserId, rawContent, options = {}) {
   const content = String(rawContent || '').trim();
   if (!content) {
     throw new Error('Nội dung bình luận không được để trống.');
@@ -2835,63 +2839,169 @@ async function addGalleryComment(seasonId, targetUserId, authorUserId, rawConten
     throw err;
   }
 
-  const insRes = await db.query(
-    `INSERT INTO season_recap_comments (season_id, target_user_id, author_user_id, content)
-     VALUES ($1, $2::uuid, $3::uuid, $4)
-     RETURNING id, season_id, target_user_id, author_user_id, content, created_at`,
-    [seasonId, targetUserId, authorUserId, content]
-  );
+  let effectiveParentId = null;
+  let effectiveReplyToUserId = null;
+  let parentAuthorId = null;
 
-  const authorRes = await db.query(
-    `SELECT full_name AS author_name, nickname AS author_nickname, avatar_url AS author_avatar, role AS author_role
-     FROM users WHERE id = $1::uuid`,
-    [authorUserId]
+  if (options?.parentCommentId) {
+    const parentRes = await db.query(
+      `SELECT id, parent_comment_id, author_user_id
+       FROM season_recap_comments
+       WHERE id = $1::uuid AND season_id = $2 AND target_user_id = $3::uuid`,
+      [options.parentCommentId, seasonId, targetUserId]
+    );
+    if (parentRes.rows.length === 0) {
+      const err = new Error('Không tìm thấy bình luận gốc để trả lời.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const parentRow = parentRes.rows[0];
+    // Phẳng hóa 2 cấp giống Facebook: trả lời 1 reply vẫn gắn vào comment gốc
+    effectiveParentId = parentRow.parent_comment_id || parentRow.id;
+    parentAuthorId = parentRow.author_user_id;
+    effectiveReplyToUserId = options.replyToUserId || parentRow.author_user_id;
+  }
+
+  const insRes = await db.query(
+    `INSERT INTO season_recap_comments (season_id, target_user_id, author_user_id, parent_comment_id, reply_to_user_id, content)
+     VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6)
+     RETURNING id, season_id, target_user_id, author_user_id, parent_comment_id, reply_to_user_id, content, created_at`,
+    [seasonId, targetUserId, authorUserId, effectiveParentId, effectiveReplyToUserId, content]
   );
-  const cntRes = await db.query(
-    `SELECT COUNT(*)::int AS cnt FROM season_recap_comments WHERE season_id = $1 AND target_user_id = $2::uuid`,
-    [seasonId, targetUserId]
-  );
+  const newComment = insRes.rows[0];
+
+  // Tạo thông báo cho người được bình luận (chủ Recap) và/hoặc người được rep bình luận
+  const previewText = content.length > 140 ? `${content.slice(0, 137)}...` : content;
+  const recipients = new Map(); // recipientId -> 'REPLY' | 'COMMENT'
+
+  if (effectiveParentId) {
+    if (effectiveReplyToUserId && String(effectiveReplyToUserId) !== String(authorUserId)) {
+      recipients.set(String(effectiveReplyToUserId), 'REPLY');
+    }
+    if (
+      parentAuthorId &&
+      String(parentAuthorId) !== String(authorUserId) &&
+      !recipients.has(String(parentAuthorId))
+    ) {
+      recipients.set(String(parentAuthorId), 'REPLY');
+    }
+    if (
+      targetUserId &&
+      String(targetUserId) !== String(authorUserId) &&
+      !recipients.has(String(targetUserId))
+    ) {
+      recipients.set(String(targetUserId), 'COMMENT');
+    }
+  } else {
+    if (targetUserId && String(targetUserId) !== String(authorUserId)) {
+      recipients.set(String(targetUserId), 'COMMENT');
+    }
+  }
+
+  for (const [recipientId, notifType] of recipients.entries()) {
+    await db.query(
+      `INSERT INTO recap_comment_notifications
+         (recipient_user_id, actor_user_id, season_id, target_user_id, comment_id, notification_type, preview_text)
+       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7)`,
+      [recipientId, authorUserId, seasonId, targetUserId, newComment.id, notifType, previewText]
+    );
+  }
+
+  const [authorRes, replyUserRes, cntRes] = await Promise.all([
+    db.query(
+      `SELECT full_name AS author_name, nickname AS author_nickname, avatar_url AS author_avatar, role AS author_role
+       FROM users WHERE id = $1::uuid`,
+      [authorUserId]
+    ),
+    effectiveReplyToUserId
+      ? db.query(`SELECT full_name FROM users WHERE id = $1::uuid`, [effectiveReplyToUserId])
+      : Promise.resolve({ rows: [] }),
+    db.query(
+      `SELECT COUNT(*)::int AS cnt FROM season_recap_comments WHERE season_id = $1 AND target_user_id = $2::uuid`,
+      [seasonId, targetUserId]
+    )
+  ]);
 
   return {
     comment: {
-      ...insRes.rows[0],
-      ...(authorRes.rows[0] || {})
+      ...newComment,
+      ...(authorRes.rows[0] || {}),
+      reply_to_name: replyUserRes.rows[0]?.full_name || null
     },
     comments_count: cntRes.rows[0].cnt
   };
 }
 
 /**
- * Xóa bình luận (tác giả bình luận, chủ bài đăng Recap, hoặc Admin)
+ * Bình luận đã đăng trong Recap Gallery không thể gỡ bỏ theo quy định của CLB
  */
-async function deleteGalleryComment(seasonId, commentId, requester) {
-  const curRes = await db.query(
-    `SELECT * FROM season_recap_comments WHERE id = $1::uuid AND season_id = $2`,
-    [commentId, seasonId]
-  );
-  if (curRes.rows.length === 0) {
-    const err = new Error('Không tìm thấy bình luận.');
-    err.statusCode = 404;
-    throw err;
-  }
-  const c = curRes.rows[0];
-  const isAllowed =
-    requester?.role === 'admin' ||
-    String(requester?.id) === String(c.author_user_id) ||
-    String(requester?.id) === String(c.target_user_id);
+async function deleteGalleryComment() {
+  const err = new Error('Bình luận đã đăng trong Recap Gallery không thể gỡ bỏ.');
+  err.statusCode = 403;
+  throw err;
+}
 
-  if (!isAllowed) {
-    const err = new Error('Bạn không có quyền xóa bình luận này.');
-    err.statusCode = 403;
-    throw err;
-  }
+/**
+ * Lấy danh sách thông báo bình luận / trả lời bình luận Recap của tài khoản đang đăng nhập
+ */
+async function listMyCommentNotifications(userId, { limit = 30 } = {}) {
+  const safeLimit = Math.min(60, Math.max(5, parseInt(limit, 10) || 30));
+  const [rowsRes, unreadRes] = await Promise.all([
+    db.query(
+      `SELECT n.id, n.season_id, n.target_user_id, n.comment_id, n.notification_type,
+              n.preview_text, n.is_read, n.read_at, n.created_at,
+              actor.id AS actor_user_id, actor.full_name AS actor_name, actor.avatar_url AS actor_avatar,
+              owner.full_name AS target_owner_name,
+              s.name AS season_name
+       FROM recap_comment_notifications n
+       JOIN users actor ON n.actor_user_id = actor.id
+       JOIN users owner ON n.target_user_id = owner.id
+       JOIN seasons s ON n.season_id = s.id
+       WHERE n.recipient_user_id = $1::uuid
+       ORDER BY n.created_at DESC
+       LIMIT $2`,
+      [userId, safeLimit]
+    ),
+    db.query(
+      `SELECT COUNT(*)::int AS cnt
+       FROM recap_comment_notifications
+       WHERE recipient_user_id = $1::uuid AND is_read = FALSE`,
+      [userId]
+    )
+  ]);
 
-  await db.query(`DELETE FROM season_recap_comments WHERE id = $1::uuid`, [commentId]);
-  const cntRes = await db.query(
-    `SELECT COUNT(*)::int AS cnt FROM season_recap_comments WHERE season_id = $1 AND target_user_id = $2::uuid`,
-    [seasonId, c.target_user_id]
+  return {
+    notifications: rowsRes.rows,
+    unread_count: unreadRes.rows[0]?.cnt || 0
+  };
+}
+
+/**
+ * Đánh dấu đã đọc thông báo bình luận Recap (theo danh sách ID hoặc toàn bộ)
+ */
+async function markCommentNotificationsRead(userId, notificationIds = null) {
+  if (Array.isArray(notificationIds) && notificationIds.length > 0) {
+    await db.query(
+      `UPDATE recap_comment_notifications
+       SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
+       WHERE recipient_user_id = $1::uuid AND id = ANY($2::uuid[]) AND is_read = FALSE`,
+      [userId, notificationIds]
+    );
+  } else {
+    await db.query(
+      `UPDATE recap_comment_notifications
+       SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
+       WHERE recipient_user_id = $1::uuid AND is_read = FALSE`,
+      [userId]
+    );
+  }
+  const unreadRes = await db.query(
+    `SELECT COUNT(*)::int AS cnt
+     FROM recap_comment_notifications
+     WHERE recipient_user_id = $1::uuid AND is_read = FALSE`,
+    [userId]
   );
-  return { success: true, target_user_id: c.target_user_id, comments_count: cntRes.rows[0].cnt };
+  return { success: true, unread_count: unreadRes.rows[0]?.cnt || 0 };
 }
 
 // ============================================================================
@@ -4208,6 +4318,8 @@ module.exports = {
   listGalleryComments,
   addGalleryComment,
   deleteGalleryComment,
+  listMyCommentNotifications,
+  markCommentNotificationsRead,
   listRewardTemplates,
   createRewardTemplate,
   updateRewardTemplate,

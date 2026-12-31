@@ -181,6 +181,9 @@ export interface SeasonRecapCommentItem {
   season_id: number;
   target_user_id: string;
   author_user_id: string;
+  parent_comment_id?: string | null;
+  reply_to_user_id?: string | null;
+  reply_to_name?: string | null;
   content: string;
   created_at: string;
   author_name: string;
