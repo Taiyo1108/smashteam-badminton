@@ -170,8 +170,11 @@ export default function SeasonTabSection() {
           const list: SeasonItem[] = data.seasons || [];
           if (!active) return;
           setSeasons(list);
-          const activeSeason = list.find((s) => s.status === "ACTIVE") || list[0];
-          if (activeSeason) setSelectedSeasonId(activeSeason.id);
+          const defaultSeason =
+            list.find((s) => s.is_default_display) ||
+            list.find((s) => s.status === "ACTIVE") ||
+            list[0];
+          if (defaultSeason) setSelectedSeasonId(defaultSeason.id);
         }
       } catch (e) {
         console.error("Failed to fetch seasons:", e);
@@ -520,7 +523,7 @@ export default function SeasonTabSection() {
   );
 
   return (
-    <div className="space-y-6 sm:space-y-8 animate-fade-in pb-16">
+    <div className="space-y-4 sm:space-y-7 animate-fade-in pb-16">
       {/* Toast Notification */}
       {toast && (
         <div
@@ -539,8 +542,8 @@ export default function SeasonTabSection() {
         </div>
       )}
 
-      {/* ================= HEADER & SEASON SELECTOR (THEME ĐỒNG BỘ WEBSITE) ================= */}
-      <div className="rounded-3xl bg-white border border-purple-100/90 shadow-sm p-5 sm:p-7 relative overflow-hidden">
+      {/* ================= HEADER & SEASON SELECTOR (TỐI ƯU GỌN ĐẸP, CHUYỂN MÙA MƯỢT MÀ) ================= */}
+      <div className="rounded-2xl sm:rounded-3xl bg-white border border-purple-100/90 shadow-sm p-4 sm:p-7 relative overflow-hidden">
         <div
           className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full blur-3xl opacity-20"
           style={{ background: "radial-gradient(circle, #7A22E0 0%, transparent 70%)" }}
@@ -555,82 +558,104 @@ export default function SeasonTabSection() {
             Chưa có mùa giải nào được khởi tạo.
           </div>
         ) : (
-          <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-7 space-y-3.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-50 border border-purple-200 text-primary text-xs font-black uppercase tracking-wider">
-                  <Trophy className="w-3.5 h-3.5" />
-                  Mùa Giải SmashTeam
+          <div className="relative z-10 space-y-4">
+            {/* Thanh chọn mùa giải dạng Pill hiện đại khi có từ 2 mùa trở lên */}
+            {seasons.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-100">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mr-1 shrink-0">
+                  Chọn mùa:
                 </span>
-
-                {statusInfo && (
-                  <span
-                    className={`px-3 py-1 rounded-full border text-xs font-bold ${statusInfo.className}`}
-                  >
-                    {statusInfo.label}
-                  </span>
-                )}
-
-                {seasons.length > 1 && (
-                  <select
-                    value={selectedSeasonId ?? ""}
-                    onChange={(e) => setSelectedSeasonId(Number(e.target.value))}
-                    aria-label="Chọn mùa giải"
-                    className="bg-slate-50 border border-slate-200 text-secondary text-xs font-bold rounded-full px-3.5 py-1 focus:outline-none focus:border-primary cursor-pointer"
-                  >
-                    {seasons.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}{" "}
-                        {s.status === "ACTIVE"
-                          ? "(Đang diễn ra)"
-                          : s.status === "CLOSED"
-                          ? "(Đã kết thúc)"
-                          : ""}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                {seasons.map((s) => {
+                  const isSelected = s.id === selectedSeasonId;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setSelectedSeasonId(s.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                        isSelected
+                          ? "bg-primary text-white shadow-sm shadow-primary/30"
+                          : "bg-slate-100 hover:bg-purple-50 text-slate-600 hover:text-primary"
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          s.status === "ACTIVE"
+                            ? isSelected
+                              ? "bg-emerald-300 animate-pulse"
+                              : "bg-emerald-500"
+                            : s.status === "DRAFT" || s.status === "SCHEDULED"
+                            ? isSelected
+                              ? "bg-amber-300"
+                              : "bg-amber-500"
+                            : isSelected
+                            ? "bg-purple-200"
+                            : "bg-slate-400"
+                        }`}
+                      />
+                      <span>{s.name}</span>
+                    </button>
+                  );
+                })}
               </div>
+            )}
 
-              <h2 className="text-2xl sm:text-4xl font-black text-secondary tracking-tight leading-tight">
-                {currentSeason.name}
-              </h2>
-
-              {currentSeason.description && (
-                <p className="text-slate-500 text-xs sm:text-sm max-w-xl leading-relaxed">
-                  {currentSeason.description}
-                </p>
-              )}
-
-              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 font-medium">
-                <span className="inline-flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4 text-primary" />
-                  <span>
-                    {formatVnDate(currentSeason.start_date)} — {formatVnDate(currentSeason.end_date)}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-center">
+              <div className="lg:col-span-7 space-y-2.5 sm:space-y-3.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full bg-purple-50 border border-purple-200 text-primary text-[11px] sm:text-xs font-black uppercase tracking-wider">
+                    <Trophy className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                    Mùa Giải SmashTeam
                   </span>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Gift className="w-4 h-4 text-amber-500" />
-                  <span>Nhận thưởng theo nội dung có Rank cao hơn (Đơn / Đôi)</span>
-                </span>
-              </div>
 
-              {/* CHỈ HIỂN THỊ NÚT MỞ SEASON RECAP KHI MÙA ĐÃ KẾT THÚC VÀ ADMIN ĐÃ XÁC NHẬN HIỂN THỊ */}
-              {canShowPersonalRecapButton && (
-                <div className="pt-1.5">
-                  <Link
-                    href={viewerInfo.loggedIn ? `/seasons/${currentSeason.id}/recap` : "/login"}
-                    className="inline-flex items-center gap-2.5 px-6 py-3 rounded-2xl bg-gradient-to-r from-primary to-smash-violet hover:opacity-95 text-white font-black text-xs sm:text-sm uppercase tracking-wider shadow-md shadow-primary/30 transition-all hover:scale-[1.01]"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    Mở Season Recap của bạn
-                  </Link>
+                  {statusInfo && (
+                    <span
+                      className={`px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full border text-[11px] sm:text-xs font-bold ${statusInfo.className}`}
+                    >
+                      {statusInfo.label}
+                    </span>
+                  )}
                 </div>
-              )}
-            </div>
 
-            {/* Countdown / Season Status Card — Nền Tím Hoàng Gia & Viền Vàng Nổi Bật */}
-            <div className="lg:col-span-5">
+                <h2 className="text-xl sm:text-4xl font-black text-secondary tracking-tight leading-tight">
+                  {currentSeason.name}
+                </h2>
+
+                {currentSeason.description && (
+                  <p className="text-slate-500 text-xs sm:text-sm max-w-xl leading-relaxed">
+                    {currentSeason.description}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px] sm:text-xs text-slate-500 font-medium">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary shrink-0" />
+                    <span>
+                      {formatVnDate(currentSeason.start_date)} — {formatVnDate(currentSeason.end_date)}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Gift className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-500 shrink-0" />
+                    <span>Nhận thưởng theo nội dung có Rank cao hơn (Đơn / Đôi)</span>
+                  </span>
+                </div>
+
+                {/* CHỈ HIỂN THỊ NÚT MỞ SEASON RECAP KHI MÙA ĐÃ KẾT THÚC VÀ ADMIN ĐÃ XÁC NHẬN HIỂN THỊ */}
+                {canShowPersonalRecapButton && (
+                  <div className="pt-1">
+                    <Link
+                      href={viewerInfo.loggedIn ? `/seasons/${currentSeason.id}/recap` : "/login"}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 sm:px-6 sm:py-3 rounded-2xl bg-gradient-to-r from-primary to-smash-violet hover:opacity-95 text-white font-black text-xs sm:text-sm uppercase tracking-wider shadow-md shadow-primary/30 transition-all hover:scale-[1.01]"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      Mở Season Recap của bạn
+                    </Link>
+                  </div>
+                )}
+              </div>
+
+              {/* Countdown / Season Status Card — Nền Tím Hoàng Gia & Viền Vàng Nổi Bật */}
+              <div className="lg:col-span-5">
               <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#230B4A] via-[#4C1D95] to-[#7A22E0] border border-purple-400/40 p-4 sm:p-5 text-white shadow-xl shadow-purple-900/20">
                 {/* Ánh sáng trang trí nổi bật */}
                 <div
@@ -752,33 +777,36 @@ export default function SeasonTabSection() {
               </div>
             </div>
           </div>
+          </div>
         )}
       </div>
 
       {/* ================= PERSONAL PROGRESS CARD (IF LOGGED IN) ================= */}
       {my && (
-        <div className="rounded-3xl bg-white border border-purple-100/90 p-5 sm:p-6 shadow-sm">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-            <div className="flex items-center gap-3.5">
+        <div className="rounded-2xl sm:rounded-3xl bg-white border border-purple-100/90 p-3.5 sm:p-6 shadow-sm">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 pb-3 sm:pb-4 border-b border-slate-100">
+            <div className="flex items-center gap-3">
               <PlayerAvatar
                 url={my.user.avatar_url}
                 name={my.user.full_name}
-                className="w-13 h-13 border-2 border-purple-200"
-                textClass="text-base"
+                className="w-11 h-11 sm:w-13 sm:h-13 border-2 border-purple-200"
+                textClass="text-sm sm:text-base"
               />
               <div>
-                <div className="text-[11px] text-primary font-black uppercase tracking-wider">
+                <div className="text-[10px] sm:text-[11px] text-primary font-black uppercase tracking-wider">
                   Tiến độ mùa giải của bạn
                 </div>
-                <h3 className="text-lg font-black text-secondary">{my.user.full_name}</h3>
+                <h3 className="text-base sm:text-lg font-black text-secondary leading-tight">
+                  {my.user.full_name}
+                </h3>
               </div>
             </div>
 
             {(() => {
               return (
-                <div className="flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-purple-50/70 border border-purple-200/80">
+                <div className="flex items-center justify-between sm:justify-start gap-3 px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl sm:rounded-2xl bg-purple-50/70 border border-purple-200/80">
                   <div>
-                    <div className="text-[11px] text-slate-500 font-semibold mb-1">
+                    <div className="text-[10.5px] sm:text-[11px] text-slate-500 font-semibold mb-0.5 sm:mb-1">
                       Bậc xét thưởng (
                       {my.higherReward?.rewardMode === "singles" ? "Nội dung Đơn" : "Nội dung Đôi"})
                     </div>
@@ -794,8 +822,8 @@ export default function SeasonTabSection() {
             })()}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-4">
-            <div className="lg:col-span-6 grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 pt-3 sm:pt-4">
+            <div className="lg:col-span-6 grid grid-cols-2 gap-2.5 sm:gap-3">
               {[
                 { key: "doubles", label: "Nội dung Đôi", data: my.doubles },
                 { key: "singles", label: "Nội dung Đơn", data: my.singles },
@@ -805,28 +833,28 @@ export default function SeasonTabSection() {
                 return (
                   <div
                     key={m.key}
-                    className={`rounded-2xl p-4 border transition-all ${
+                    className={`rounded-xl sm:rounded-2xl p-3 sm:p-4 border transition-all ${
                       isHigher
                         ? "bg-purple-50/40 border-primary/40 shadow-xs"
                         : "bg-slate-50/70 border-slate-200/80"
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-xs font-bold text-slate-500">{m.label}</span>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] sm:text-xs font-bold text-slate-500">{m.label}</span>
                       {isHigher && (
-                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary text-white">
+                        <span className="text-[9px] sm:text-[10px] font-black uppercase px-1.5 sm:px-2 py-0.5 rounded-full bg-primary text-white">
                           Cao hơn
                         </span>
                       )}
                     </div>
                     <div
-                      className="text-3xl font-black text-secondary tabular-nums"
+                      className="text-2xl sm:text-3xl font-black text-secondary tabular-nums leading-tight"
                       style={{ fontFamily: "'Barlow Condensed', sans-serif" }}
                     >
                       {m.data.elo}{" "}
-                      <span className="text-xs font-semibold text-slate-400">ELO</span>
+                      <span className="text-[11px] sm:text-xs font-semibold text-slate-400">ELO</span>
                     </div>
-                    <div className="flex items-center justify-between mt-2 text-xs gap-1">
+                    <div className="flex items-center justify-between mt-1.5 sm:mt-2 text-[11px] sm:text-xs gap-1">
                       <RankMaterialBadge rank={meta.key} size="xs" />
                       <span className="text-slate-500 font-semibold">
                         {m.data.position ? `#${m.data.position}` : `${m.data.matches} trận`}

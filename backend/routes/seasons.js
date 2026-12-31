@@ -395,6 +395,17 @@ adminRouter.post('/:id/visibility', async (req, res) => {
   }
 });
 
+// POST /api/admin/seasons/:id/set-default - Đặt mùa giải làm mặc định hiển thị ở trang chính
+adminRouter.post('/:id/set-default', async (req, res) => {
+  try {
+    const seasonId = parseSeasonId(req.params.id);
+    const season = await seasonService.setDefaultDisplaySeason(seasonId, req.user.id);
+    res.json({ success: true, season });
+  } catch (err) {
+    handleRouteError(res, err, 'Không thể đặt mùa giải mặc định.');
+  }
+});
+
 // POST /api/admin/seasons/:id/activate - Kích hoạt mùa giải (duy nhất 1 mùa ACTIVE)
 adminRouter.post('/:id/activate', async (req, res) => {
   try {

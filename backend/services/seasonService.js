@@ -317,6 +317,7 @@ async function listSeasons({ onlyVisible = false } = {}) {
   const res = await db.query(
     `SELECT s.*,
             COALESCE(s.is_visible, TRUE) AS is_visible,
+            COALESCE(s.is_default_display, FALSE) AS is_default_display,
             u.full_name AS created_by_name,
             (SELECT COUNT(*)::int FROM season_statistics ss WHERE ss.season_id = s.id) AS recap_count,
             (SELECT COUNT(*)::int FROM season_statistics ss WHERE ss.season_id = s.id AND ss.reward_eligible = true) AS reward_eligible_count,
@@ -324,7 +325,9 @@ async function listSeasons({ onlyVisible = false } = {}) {
      FROM seasons s
      LEFT JOIN users u ON s.created_by = u.id
      ${whereClause}
-     ORDER BY CASE s.status WHEN 'ACTIVE' THEN 1 WHEN 'CLOSING' THEN 2 WHEN 'SCHEDULED' THEN 3 WHEN 'DRAFT' THEN 4 ELSE 5 END, s.id DESC`
+     ORDER BY COALESCE(s.is_default_display, FALSE) DESC,
+              CASE s.status WHEN 'ACTIVE' THEN 1 WHEN 'CLOSING' THEN 2 WHEN 'SCHEDULED' THEN 3 WHEN 'DRAFT' THEN 4 ELSE 5 END,
+              s.id DESC`
   );
   return res.rows;
 }
@@ -342,24 +345,31 @@ async function getSeasonById(seasonId) {
 
 async function getCurrentSeasonOverview() {
   const activeRes = await db.query(
-    `SELECT * FROM seasons
+    `SELECT *, COALESCE(is_visible, TRUE) AS is_visible, COALESCE(is_default_display, FALSE) AS is_default_display
+     FROM seasons
      WHERE COALESCE(is_visible, TRUE) = TRUE
-       AND (status IN ('ACTIVE', 'CLOSING') OR is_active = true)
-     ORDER BY CASE status WHEN 'ACTIVE' THEN 1 WHEN 'CLOSING' THEN 2 ELSE 3 END, id DESC
+       AND (COALESCE(is_default_display, FALSE) = TRUE OR status IN ('ACTIVE', 'CLOSING') OR is_active = true)
+     ORDER BY COALESCE(is_default_display, FALSE) DESC,
+              CASE status WHEN 'ACTIVE' THEN 1 WHEN 'CLOSING' THEN 2 ELSE 3 END,
+              id DESC
      LIMIT 1`
   );
   const latestPublishedRecapRes = await db.query(
-    `SELECT id, name, start_date, end_date, status, recap_published_at, closed_at, COALESCE(is_visible, TRUE) AS is_visible
+    `SELECT id, name, start_date, end_date, status, recap_published_at, closed_at,
+            COALESCE(is_visible, TRUE) AS is_visible, COALESCE(is_default_display, FALSE) AS is_default_display
      FROM seasons
      WHERE COALESCE(is_visible, TRUE) = TRUE AND recap_published_at IS NOT NULL
      ORDER BY id DESC
      LIMIT 1`
   );
   const allSeasonsRes = await db.query(
-    `SELECT id, name, description, start_date, end_date, status, is_active, COALESCE(is_visible, TRUE) AS is_visible, activated_at, closed_at, reset_executed_at, recap_published_at
+    `SELECT id, name, description, start_date, end_date, status, is_active,
+            COALESCE(is_visible, TRUE) AS is_visible,
+            COALESCE(is_default_display, FALSE) AS is_default_display,
+            activated_at, closed_at, reset_executed_at, recap_published_at
      FROM seasons
      WHERE COALESCE(is_visible, TRUE) = TRUE
-     ORDER BY id DESC`
+     ORDER BY COALESCE(is_default_display, FALSE) DESC, id DESC`
   );
 
   return {
@@ -489,6 +499,43 @@ async function toggleSeasonVisibility(seasonId, isVisible, adminId) {
       details: nextVisible
         ? `Hiện mùa giải "${cur.name}" trên trang công khai`
         : `Ẩn mùa giải "${cur.name}" khỏi trang công khai`
+    });
+
+    await client.query('COMMIT');
+    return updRes.rows[0];
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function setDefaultDisplaySeason(seasonId, adminId) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const curRes = await client.query(`SELECT * FROM seasons WHERE id = $1 FOR UPDATE`, [seasonId]);
+    if (curRes.rows.length === 0) throw new Error('Không tìm thấy mùa giải.');
+    const cur = curRes.rows[0];
+
+    // Gỡ cờ mặc định trên các mùa khác và bật mặc định + hiển thị cho mùa được chọn
+    await client.query(`UPDATE seasons SET is_default_display = FALSE WHERE id != $1`, [seasonId]);
+    const updRes = await client.query(
+      `UPDATE seasons
+       SET is_default_display = TRUE, is_visible = TRUE, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+       RETURNING *`,
+      [seasonId]
+    );
+
+    await logSeasonAudit(client, {
+      seasonId,
+      adminId,
+      action: 'SET_DEFAULT_SEASON',
+      beforeState: { is_default_display: cur.is_default_display, is_visible: cur.is_visible },
+      afterState: { is_default_display: true, is_visible: true },
+      details: `Đặt "${cur.name}" làm mùa giải hiển thị mặc định ở trang chính`
     });
 
     await client.query('COMMIT');
@@ -4140,6 +4187,7 @@ module.exports = {
   createSeason,
   updateSeason,
   toggleSeasonVisibility,
+  setDefaultDisplaySeason,
   activateSeason,
   initiateCloseSeason,
   togglePublishRecap,
